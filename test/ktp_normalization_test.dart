@@ -321,6 +321,36 @@ void main() {
             .trim();
         expect(raw, 'BANDUNG');
       });
+
+      test(
+          'Optimized parseRtRwCandidate extracts various RT/RW formats accurately',
+          () {
+        // Standar dengan garis miring
+        expect(
+            'RT/RW: 001/007'.parseRtRwCandidate(), {'rt': '001', 'rw': '007'});
+        expect('001 / 007'.parseRtRwCandidate(), {'rt': '001', 'rw': '007'});
+
+        // Delimiter spasi, minus, titik dua, titik
+        expect(
+            'RT/RW 002-005'.parseRtRwCandidate(), {'rt': '002', 'rw': '005'});
+        expect(
+            'RT 003 RW 008'.parseRtRwCandidate(), {'rt': '003', 'rw': '008'});
+        expect('001.007'.parseRtRwCandidate(), {'rt': '001', 'rw': '007'});
+
+        // Typo OCR umum (O -> 0, I/l -> 1, D -> 0, B -> 8)
+        expect('OO1/OO7'.parseRtRwCandidate(), {'rt': '001', 'rw': '007'});
+        expect('I/T'.parseRtRwCandidate(), isNull); // Bukan RT/RW
+        expect('l/7'.parseRtRwCandidate(), {'rt': '001', 'rw': '007'});
+        expect('O1/O7'.parseRtRwCandidate(), {'rt': '001', 'rw': '007'});
+
+        // 6 digit angka menempel tanpa garis miring (sering terjadi saat garis miring KTP tipis/pudar)
+        expect('001007'.parseRtRwCandidate(), {'rt': '001', 'rw': '007'});
+        expect(
+            'RT/RW : 004012'.parseRtRwCandidate(), {'rt': '004', 'rw': '012'});
+
+        // Koreksi RT 000 yang tidak valid di administrasi RI (misal terbaca 000/007)
+        expect('000/007'.parseRtRwCandidate(), {'rt': '001', 'rw': '007'});
+      });
     });
   });
 }

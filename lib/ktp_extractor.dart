@@ -696,25 +696,14 @@ class KtpExtractor {
               recognizedText.findKtpFieldValue(line, 'RTBW') ??
               recognizedText.findAndClean(line, 'RTRW') ??
               recognizedText.findAndClean(line, 'RT/RW') ??
-              recognizedText.findAndClean(line, 'RTBW');
+              recognizedText.findAndClean(line, 'RTBW') ??
+              text;
 
-          lineText = lineText?.removeKtpLabelPrefix().cleanKtpValue() ??
-              text.removeKtpLabelPrefix().cleanKtpValue();
-
-          final match = RegExp(
-                  r'\b([0-9OIlBZzDeLT]{1,3})\s*[\/\|\s]\s*([0-9OIlBZzDeLT]{1,3})\b')
-              .firstMatch(lineText);
-          if (match != null) {
-            String rawRt = match.group(1)?.filterAlphabetToNumber() ?? '';
-            String rawRw = match.group(2)?.filterAlphabetToNumber() ?? '';
-            if (rawRw.length < 3 && rawRw.isNotEmpty) {
-              rawRw = rawRw.padLeft(3, '0');
-            }
-            if (rawRt.length < 3 && rawRt.isNotEmpty) {
-              rawRt = rawRt.padLeft(3, '0');
-            }
-            rt = rawRt;
-            rw = rawRw;
+          final candidate =
+              lineText.parseRtRwCandidate() ?? text.parseRtRwCandidate();
+          if (candidate != null) {
+            rt = candidate['rt'];
+            rw = candidate['rw'];
           }
           if (kDebugMode) {
             print('RT/RW extracted: $rt / $rw from $lineText');
@@ -1253,21 +1242,10 @@ class KtpExtractor {
     if (rt == null || rw == null) {
       for (final block in recognizedText.blocks) {
         for (final line in block.lines) {
-          final uLine = line.text.toUpperCase();
-          final match = RegExp(
-                  r'\b([0-9OIlBZzDeLT]{1,3})\s*[\/\|\s]\s*([0-9OIlBZzDeLT]{1,3})\b')
-              .firstMatch(uLine);
-          if (match != null) {
-            String rawRt = match.group(1)?.filterAlphabetToNumber() ?? '';
-            String rawRw = match.group(2)?.filterAlphabetToNumber() ?? '';
-            if (rawRw.length < 3 && rawRw.isNotEmpty) {
-              rawRw = rawRw.padLeft(3, '0');
-            }
-            if (rawRt.length < 3 && rawRt.isNotEmpty) {
-              rawRt = rawRt.padLeft(3, '0');
-            }
-            rt ??= rawRt;
-            rw ??= rawRw;
+          final cand = line.text.parseRtRwCandidate();
+          if (cand != null) {
+            rt ??= cand['rt'];
+            rw ??= cand['rw'];
             break;
           }
         }
