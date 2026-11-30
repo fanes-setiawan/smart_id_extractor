@@ -1,3 +1,21 @@
+## 1.1.0
+
+### Major Improvements & Enterprise AI Capabilities
+- **Enterprise-Grade Smart Cross-Validation**:
+  - Added official Indonesian civil registry region code mapping (`KtpRegionData`) for all 38 provinces and major regencies/cities.
+  - Automatic cross-validation between NIK region prefix (2-digit province, 4-digit regency) and OCR header text with automatic fallback filling.
+  - Consistency verification between NIK birthday & gender bits against extracted text.
+  - Added `confidenceScore` (0.0 to 1.0), `isDukcapilReady` flag, and `validationNotes` to `KtpModel`.
+- **Advanced OCR Noise & Glue Resilience**:
+  - Implemented dynamic regex boundary cleaners for OCR misreads on birth place labels (`/TAL`, `VTAL`, `GL`, `IGL`, `TGILAHIR`).
+  - Added glued label and value separation for sub-districts and districts (e.g. `KECAMATANEPUS` -> `TEPUS`, `KeVDesaEPIS` -> `EPIS`).
+  - Added address roman numeral normalization (e.g. `IHI` -> `III`, `IH` -> `II`).
+  - Protected marital status against word-gluing truncation (`BELUM KAWIN` / `BELUMKAWIN` preserved without slicing into `KAWIN`).
+- **High-Performance LRU OCR Caching**:
+  - Added `recognizeFile` in `ocr.dart` with single shared recognizer and LRU cache to prevent redundant OCR passes between cropping and extraction flows.
+- **Structural NIK Validation (`isPlausibleNik`)**:
+  - Rejects random 16-digit noise and validates real Kemendagri NIK structure (valid province, day, month, and non-zero serial).
+
 ## 1.0.0
 
 ### Major Features

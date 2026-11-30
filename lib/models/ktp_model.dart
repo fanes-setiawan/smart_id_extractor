@@ -20,6 +20,9 @@ class KtpModel extends Equatable {
   final String? validUntil;
   final String? bloodType;
   final String? rawText;
+  final double confidenceScore;
+  final bool isDukcapilReady;
+  final List<String> validationNotes;
 
   const KtpModel({
     this.nik,
@@ -41,6 +44,9 @@ class KtpModel extends Equatable {
     this.validUntil,
     this.bloodType,
     this.rawText,
+    this.confidenceScore = 0.0,
+    this.isDukcapilReady = false,
+    this.validationNotes = const [],
   });
 
   @override
@@ -64,5 +70,8 @@ class KtpModel extends Equatable {
         validUntil,
         bloodType,
         rawText,
+        confidenceScore,
+        isDukcapilReady,
+        validationNotes,
       ];
 }

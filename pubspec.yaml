@@ -1,6 +1,6 @@
 name: smart_id_extractor
 description: "Intelligent on-device document extractor and validator for Indonesian KTP, Kartu Keluarga (KK), and Passports with live camera guidance."
-version: 1.0.0
+version: 1.1.0
 homepage: https://github.com/fanes-setiawan/smart_id_extractor
 repository: https://github.com/fanes-setiawan/smart_id_extractor
 issue_tracker: https://github.com/fanes-setiawan/smart_id_extractor/issues

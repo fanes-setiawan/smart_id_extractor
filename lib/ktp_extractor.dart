@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_object_detection/google_mlkit_object_detection.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'utils/ext.dart';
+import 'utils/ktp_region_data.dart';
+import 'utils/ocr.dart';
 import 'utils/utils.dart';
 
 import 'models/kartu_keluarga_model.dart';
@@ -79,11 +81,7 @@ class KtpExtractor {
   static Future<File?> cropImageForKtp(File imageFile) async {
     // 1. High-precision text-guided card boundary detection
     try {
-      final TextRecognizer recognizer = TextRecognizer();
-      final InputImage inputImage = InputImage.fromFile(imageFile);
-      final RecognizedText recognizedText =
-          await recognizer.processImage(inputImage);
-      await recognizer.close();
+      final RecognizedText recognizedText = await recognizeFile(imageFile);
 
       const List<String> ktpKeywords = [
         'PROVINSI',
@@ -177,8 +175,10 @@ class KtpExtractor {
             if (lineDigits.length == 16 || upperLine.contains('NIK')) {
               nikLine = line;
               final r = line.boundingBox;
-              nikU = (r.left + r.width / 2) * cosT + (r.top + r.height / 2) * sinT;
-              nikV = -(r.left + r.width / 2) * sinT + (r.top + r.height / 2) * cosT;
+              nikU =
+                  (r.left + r.width / 2) * cosT + (r.top + r.height / 2) * sinT;
+              nikV = -(r.left + r.width / 2) * sinT +
+                  (r.top + r.height / 2) * cosT;
               nikHeight = max(r.height.toDouble(), 15.0);
               break;
             }
@@ -238,15 +238,18 @@ class KtpExtractor {
           final blockText = block.text.toUpperCase();
 
           // Reject blocks from back card
-          if (blockText.contains('KARTU TANDA PENDUDUK') && !blockText.contains('NIK')) {
+          if (blockText.contains('KARTU TANDA PENDUDUK') &&
+              !blockText.contains('NIK')) {
             continue;
           }
 
           // If NIK anchor was detected, enforce dynamic vertical and horizontal proximity
           if (nikV != null && nikU != null) {
             final r = block.boundingBox;
-            final double cv = -(r.left + r.width / 2) * sinT + (r.top + r.height / 2) * cosT;
-            final double cu = (r.left + r.width / 2) * cosT + (r.top + r.height / 2) * sinT;
+            final double cv =
+                -(r.left + r.width / 2) * sinT + (r.top + r.height / 2) * cosT;
+            final double cu =
+                (r.left + r.width / 2) * cosT + (r.top + r.height / 2) * sinT;
             final double vDiff = cv - nikV;
             if (vDiff < -maxAboveNik || vDiff > maxBelowNik) {
               continue;
@@ -296,7 +299,8 @@ class KtpExtractor {
 
           for (final block in recognizedText.blocks) {
             final blockText = block.text.toUpperCase();
-            if (blockText.contains('KARTU TANDA PENDUDUK') && !blockText.contains('NIK')) {
+            if (blockText.contains('KARTU TANDA PENDUDUK') &&
+                !blockText.contains('NIK')) {
               continue;
             }
 
@@ -413,14 +417,13 @@ class KtpExtractor {
   ///
   /// [imageFile]: The image file of the KTP.
   static Future<KtpModel> extractKtp(File imageFile) async {
-    final TextRecognizer recognizer = TextRecognizer();
-    final InputImage inputImage = InputImage.fromFile(imageFile);
-    final RecognizedText recognizedText =
-        await recognizer.processImage(inputImage);
-    await recognizer.close();
-
+    final RecognizedText recognizedText = await recognizeFile(imageFile);
     return extractFromOcr(recognizedText);
   }
+
+  /// True when [candidate] should replace [current] as the NIK.
+  static bool _preferNik(String? current, String candidate) =>
+      current == null || (!current.isPlausibleNik && candidate.isPlausibleNik);
 
   /// Extracts KTP information from recognized text.
   ///
@@ -456,22 +459,31 @@ class KtpExtractor {
     for (final block in recognizedText.blocks) {
       for (final line in block.lines) {
         final String text = line.text;
+        final String lowerText = text.toLowerCase();
 
         // Extract Province.
-        if (text.toLowerCase().startsWith('provinsi')) {
-          final lineText = text.cleanse('provinsi').filterNumberToAlphabet();
-          province = lineText;
+        if (province == null && lowerText.contains('provinsi')) {
+          final lineText = recognizedText.findKtpFieldValue(line, 'provinsi') ??
+              recognizedText.findAndClean(line, 'provinsi');
+          if (lineText != null && lineText.isNotEmpty) {
+            String p = lineText.removeKtpLabelPrefix().cleanKtpValue();
+            p = p.replaceFirst(
+                RegExp(r'^provinsi\s*', caseSensitive: false), '');
+            province = p.toUpperCase().trim();
+          }
           if (kDebugMode) {
             print('Text: $text');
             print('Line Text: $lineText');
           }
         }
+
         // Extract City.
-        if (text.toLowerCase().startsWith('kota') ||
-            text.toLowerCase().startsWith('kabupaten') ||
-            text.toLowerCase().startsWith('jakarta')) {
-          final lineText = text.filterNumberToAlphabet();
-          city = lineText;
+        if (city == null &&
+            (lowerText.contains('kota') ||
+                lowerText.contains('kabupaten') ||
+                lowerText.contains('jakarta'))) {
+          final lineText = text.removeKtpLabelPrefix().cleanKtpValue();
+          city = lineText.toUpperCase().trim();
           if (kDebugMode) {
             print('Text: $text');
             print('Line Text: $lineText');
@@ -479,98 +491,126 @@ class KtpExtractor {
         }
 
         // Extract NIK (Identity Number).
-        if (nik == null && text.filterNumbersOnly().length == 16) {
-          nik = text.filterNumbersOnly();
-          if (kDebugMode) {
-            print('NIK Found: ${line.text}');
-            print('NIK Filtered: $nik');
-          }
-        }
-        if (nik == null && text.toLowerCase().startsWith('nik')) {
-          final lineText = recognizedText.findAndClean(line, 'NIK');
-          nik = lineText?.filterNumbersOnly().removeAlphabet();
-          if (kDebugMode) {
-            print('Text: $text');
-            print('Line Text: $lineText');
-            print('Line Text Filtered: $nik');
+        final candidate = text.toNikCandidate();
+        if (candidate != null && _preferNik(nik, candidate)) {
+          nik = candidate;
+        } else if (lowerText.contains('nik')) {
+          final lineText = recognizedText.findKtpFieldValue(line, 'NIK') ??
+              recognizedText.findAndClean(line, 'NIK');
+          final extractedNik = lineText?.toNikCandidate() ??
+              lineText?.filterNumbersOnly().removeAlphabet();
+          if (extractedNik != null &&
+              extractedNik.length == 16 &&
+              _preferNik(nik, extractedNik)) {
+            nik = extractedNik;
           }
         }
 
         // Extract Name.
-        if (text.toLowerCase().startsWith('nama')) {
-          final lineText = recognizedText
-              .findAndClean(line, 'nama')
-              ?.filterNumberToAlphabet();
-          name = lineText;
+        if (name == null && lowerText.contains('nama')) {
+          final lineText = recognizedText.findKtpFieldValue(line, 'nama') ??
+              recognizedText.findAndClean(line, 'nama') ??
+              text.cleanse('nama');
+          final cleanedName = lineText.cleanKtpName();
+          if (cleanedName.isNotEmpty) {
+            name = cleanedName;
+          }
           if (kDebugMode) {
             print('Text: $text');
-            print('Line Text: $lineText');
+            print('Name Candidate: $name');
           }
         }
 
         // Extract Place and Date of Birth.
-        if (text.toLowerCase().contains(RegExp('tempat')) &&
-            text.toLowerCase().contains(RegExp('lahir'))) {
-          if (kDebugMode) {
-            print('Text: $text');
-          }
+        if ((placeBirth == null || birthDay == null) &&
+            (lowerText.contains('tempat') ||
+                lowerText.contains('lahir') ||
+                lowerText.contains('tgl'))) {
           String? lineText =
-              recognizedText.findAndClean(line, 'tempat/tgl lahir') ??
+              recognizedText.findKtpFieldValue(line, 'tempat/tgl lahir') ??
+                  recognizedText.findAndClean(line, 'tempat/tgl lahir') ??
                   recognizedText.findAndClean(line, 'tempat/tgl') ??
                   recognizedText.findAndClean(line, 'tempat tgl lahir') ??
                   recognizedText.findAndClean(line, 'tempat lahir');
+
           if (lineText != null) {
-            lineText = lineText
-                .cleanse('tempat/tgl lahir')
-                .cleanse('tempat/tgl')
-                .cleanse('tempat tgl lahir')
-                .cleanse('tempat')
-                .cleanse('tgl lahir')
-                .cleanse('tgl')
-                .cleanse('lahir');
-            if (lineText.contains('/')) {
-              lineText = lineText.replaceAll('/', '');
-            }
+            lineText = lineText.removeKtpLabelPrefix().cleanKtpValue();
           }
-          final List<String> splitBirth = lineText?.split(',') ?? [];
-          if (kDebugMode) {
-            print('Split Place of Birth: $splitBirth');
+
+          // Cek tanggal terlebih dahulu di lineText atau text baris
+          final dateCandidate =
+              lineText?.toBirthDateCandidate() ?? text.toBirthDateCandidate();
+          if (dateCandidate != null) {
+            birthDay ??= dateCandidate;
           }
-          if (splitBirth.isNotEmpty) {
-            String pBirth = splitBirth[0].filterNumberToAlphabet().trim();
-            // Bersihkan sisa-sisa label OCR typo seperti "Tgl Lahir", "Tgi Lahir", "Lahir"
-            pBirth = pBirth
-                .replaceFirst(
-                    RegExp(r'^(tempat|tgl|tgi|lahir)+', caseSensitive: false),
-                    '')
+
+          // Bersihkan tanggal dari lineText untuk mendapatkan tempat lahir saja
+          String rawPlace = lineText ?? '';
+          if (dateCandidate != null) {
+            rawPlace = rawPlace
+                .replaceAll(RegExp(r'\d{1,2}[\-\/\.]\d{1,2}[\-\/\.]\d{4}'), '')
+                .replaceAll(',', '')
                 .trim();
-            placeBirth = pBirth.isNotEmpty ? pBirth : null;
-            if (splitBirth.length > 1) {
-              birthDay = splitBirth[1].filterAlphabetToNumber().trim();
+          } else {
+            final List<String> splitBirth = rawPlace.split(',');
+            if (splitBirth.isNotEmpty) {
+              rawPlace = splitBirth[0];
+              if (splitBirth.length > 1) {
+                birthDay ??= splitBirth[1].toBirthDateCandidate() ??
+                    splitBirth[1].filterAlphabetToNumber().trim();
+              }
             }
           }
+
+          // Bersihkan sisa-sisa label OCR typo seperti "/TAL LAHIR", "VTAL LAHIR", "GL LAHIR", "IGL LAHIR", "TGL LAHIR", "LAHIR"
+          rawPlace = rawPlace
+              .replaceFirst(
+                  RegExp(
+                      r'^[\/\\\:\s\.\-]*(vtal|vial|vital|tal|tgilahir|tglahir|igl|gl|tgl|tgi|tempat|lahir|tgllahir|tempat\/tgl)+[\s\.\:\/\-–]*(lahir)?[\s\.\:\/\-–]*',
+                      caseSensitive: false),
+                  '')
+              .trim();
+          // Tangani jika kata 'lahir', 'tgilahir', atau 'lahil' masih menempel di awal kata tempat lahir (misal: "LAHIRJAKARTA")
+          rawPlace = rawPlace
+              .replaceFirst(
+                  RegExp(r'^(tgilahir|tglahir|lahil|lahir)[\s\.\:]*',
+                      caseSensitive: false),
+                  '')
+              .trim();
+
+          // Validasi agar bukan hanya sisa kata "LAHIR" atau "TAL LAHIR"
+          final cleanCandidate = rawPlace.cleanKtpValue().toUpperCase();
+          if (cleanCandidate.isNotEmpty &&
+              cleanCandidate != 'LAHIR' &&
+              !cleanCandidate.contains('TAL LAHIR') &&
+              !cleanCandidate.contains('VTAL LAHIR') &&
+              cleanCandidate != 'GL' &&
+              cleanCandidate != 'IGL' &&
+              cleanCandidate != 'TGL') {
+            placeBirth = cleanCandidate;
+          }
+
           if (kDebugMode) {
-            print('Line Text: $lineText');
+            print('Birth info place: $placeBirth, date: $birthDay');
           }
         }
 
         // Extract Gender & Golongan Darah.
-        if (text.toLowerCase().contains('jenis kelamin') ||
-            (text.toLowerCase().contains('jenis') &&
-                text.toLowerCase().contains('kelamin')) ||
-            text.toLowerCase().contains('gol. darah') ||
-            text.toLowerCase().contains('gol darah') ||
-            text.toLowerCase().contains('darah')) {
+        if (lowerText.contains('jenis kelamin') ||
+            (lowerText.contains('jenis') && lowerText.contains('kelamin')) ||
+            lowerText.contains('laki') ||
+            lowerText.contains('perempuan') ||
+            lowerText.contains('gol. darah') ||
+            lowerText.contains('gol darah') ||
+            lowerText.contains('darah')) {
           // 1. Ekstraksi Golongan Darah jika ada di baris ini
-          if (text.toLowerCase().contains('gol') ||
-              text.toLowerCase().contains('darah')) {
+          if (lowerText.contains('gol') || lowerText.contains('darah')) {
             final bloodMatch = RegExp(
               r'(?:gol\.?\s*darah|darah)\s*[:\s\-]*([a-zA-Z0-9\+\-]+)',
               caseSensitive: false,
             ).firstMatch(text);
             if (bloodMatch != null) {
               String rawBlood = bloodMatch.group(1)?.trim().toUpperCase() ?? '';
-              // Bersihkan jika tercampur kata lain
               if (rawBlood.contains('AB')) {
                 bloodType = 'AB';
               } else if (rawBlood.contains('A')) {
@@ -585,212 +625,317 @@ class KtpExtractor {
             }
           }
 
-          if (text.toLowerCase().contains('jenis kelamin') ||
-              (text.toLowerCase().contains('jenis') &&
-                  text.toLowerCase().contains('kelamin'))) {
+          if (gender == null) {
             String? lineText =
-                recognizedText.findAndClean(line, 'jenis kelamin');
-            if (lineText != null) {
-              // Cek juga golongan darah dari lineText sebelum di-split
-              if (bloodType == null &&
-                  lineText.toLowerCase().contains('darah')) {
-                final match = RegExp(
-                  r'(?:gol\.?\s*darah|darah)\s*[:\s\-]*([a-zA-Z0-9\+\-]+)',
-                  caseSensitive: false,
-                ).firstMatch(lineText);
-                if (match != null) {
-                  String b = match.group(1)?.trim().toUpperCase() ?? '';
-                  if (b.contains('AB')) {
-                    bloodType = 'AB';
-                  } else if (b.contains('A')) {
-                    bloodType = 'A';
-                  } else if (b.contains('B')) {
-                    bloodType = 'B';
-                  } else if (b.contains('O') || b.contains('0')) {
-                    bloodType = 'O';
-                  }
-                }
-              }
+                recognizedText.findKtpFieldValue(line, 'jenis kelamin') ??
+                    recognizedText.findAndClean(line, 'jenis kelamin') ??
+                    text;
 
-              // Hilangkan "Gol. Darah" jika ikut tertangkap dalam satu baris
-              lineText = lineText
-                  .split(RegExp(r'gol\.?\s*darah', caseSensitive: false))
-                  .first
-                  .trim();
-              lineText = lineText.filterNumberToAlphabet();
+            lineText = lineText
+                .split(RegExp(r'gol\.?\s*darah', caseSensitive: false))
+                .first
+                .cleanKtpValue();
+
+            final upperGender = lineText.toUpperCase();
+            if (upperGender.contains('LAKI') ||
+                upperGender.contains('LAK-LAKI') ||
+                upperGender.contains('LAKIHLAKI') ||
+                upperGender.contains('LAKHLAK') ||
+                upperGender.contains('HAKEAK')) {
+              gender = 'LAKI-LAKI';
+            } else if (upperGender.contains('PEREMPUAN') ||
+                upperGender.contains('REMPUAN')) {
+              gender = 'PEREMPUAN';
+            } else {
               gender = lineText.correctWord(_expectedWords[_genderKey]!);
             }
+
             if (kDebugMode) {
-              print('Text: $text');
-              print('Line Text: $lineText');
+              print('Gender Line Text: $lineText -> $gender');
             }
           }
         }
 
         // Extract Address.
-        if (text.toLowerCase().startsWith('alamat')) {
-          final lineText = recognizedText.findAndClean(line, 'alamat');
-          address = lineText;
+        if (address == null &&
+            (lowerText.startsWith('alamat') ||
+                lowerText.contains('alamat') ||
+                lowerText.startsWith('alamal') ||
+                lowerText.startsWith('ala'))) {
+          final lineText = recognizedText.findKtpFieldValue(line, 'alamat') ??
+              recognizedText.findAndClean(line, 'alamat') ??
+              text.cleanse('alamat');
+          String cleaned = lineText.removeKtpLabelPrefix().cleanKtpValue();
+          // Hapus sisa kata "alamat" atau typo "ala " di awal jika masih tertinggal
+          cleaned = cleaned
+              .replaceFirst(
+                  RegExp(r'^(alamat|alamal|ala)[\s\:\.\=]*',
+                      caseSensitive: false),
+                  '')
+              .trim();
+          if (cleaned.isNotEmpty &&
+              !cleaned.toLowerCase().startsWith('alamat') &&
+              cleaned.length >= 3) {
+            address = cleaned;
+          }
           if (kDebugMode) {
-            print('Text: $text');
-            print('Line Text: $lineText');
+            print('Address text: $text');
+            print('Address extracted: $address');
           }
         }
 
-        // Extract RT/RW (Neighborhood and Hamlet numbers).
-        if (text.toLowerCase().contains(RegExp(r'r[ti]')) &&
-            text.toLowerCase().contains(RegExp(r'rw'))) {
-          if (kDebugMode) {
-            print('Text: $text');
-          }
-          String? lineText = recognizedText.findAndClean(line, 'RTRW') ??
-              recognizedText.findAndClean(line, 'RT/RW');
-          if (lineText != null) {
-            lineText = lineText.cleanse('rtrw').cleanse('rt').cleanse('rw');
-          }
-          final List<String> splitRtRw =
-              lineText?.filterAlphabetToNumber().removeAlphabet().split('/') ??
-                  [];
-          if (splitRtRw.isEmpty ||
-              (splitRtRw.length == 1 && splitRtRw[0].isEmpty)) {
-            // Coba cari pola angka 001/007 langsung dari teks baris
-            final match = RegExp(r'(\d{2,3})\s*[\/\|\s]\s*(\d{2,3})')
-                .firstMatch(lineText?.filterAlphabetToNumber() ??
-                    text.filterAlphabetToNumber());
-            if (match != null) {
-              rt = match.group(1);
-              rw = match.group(2);
+        // Extract RT/RW.
+        if ((rt == null || rw == null) &&
+            ((lowerText.contains('rt') &&
+                    (lowerText.contains('rw') || lowerText.contains('bw'))) ||
+                lowerText.contains('rtbw') ||
+                lowerText.contains('rtrw') ||
+                lowerText.contains('rt/rw'))) {
+          String? lineText = recognizedText.findKtpFieldValue(line, 'RT/RW') ??
+              recognizedText.findKtpFieldValue(line, 'RTRW') ??
+              recognizedText.findKtpFieldValue(line, 'RTBW') ??
+              recognizedText.findAndClean(line, 'RTRW') ??
+              recognizedText.findAndClean(line, 'RT/RW') ??
+              recognizedText.findAndClean(line, 'RTBW');
+
+          lineText = lineText?.removeKtpLabelPrefix().cleanKtpValue() ??
+              text.removeKtpLabelPrefix().cleanKtpValue();
+
+          final match = RegExp(
+                  r'\b([0-9OIlBZzDeLT]{1,3})\s*[\/\|\s]\s*([0-9OIlBZzDeLT]{1,3})\b')
+              .firstMatch(lineText);
+          if (match != null) {
+            String rawRt = match.group(1)?.filterAlphabetToNumber() ?? '';
+            String rawRw = match.group(2)?.filterAlphabetToNumber() ?? '';
+            if (rawRw.length < 3 && rawRw.isNotEmpty) {
+              rawRw = rawRw.padLeft(3, '0');
             }
-          } else {
-            rt = splitRtRw[0];
-            if (splitRtRw.length > 1) {
-              rw = splitRtRw[1];
-            } else if (rt.length >= 4) {
-              rw = rt.substring(rt.length ~/ 2);
-              rt = rt.substring(0, rt.length ~/ 2);
+            if (rawRt.length < 3 && rawRt.isNotEmpty) {
+              rawRt = rawRt.padLeft(3, '0');
             }
+            rt = rawRt;
+            rw = rawRw;
           }
           if (kDebugMode) {
-            print('Line Text: $lineText');
+            print('RT/RW extracted: $rt / $rw from $lineText');
           }
         }
 
         // Extract Sub-District (Kel/Desa).
-        if (text.toLowerCase().contains('desa') ||
-            text.toLowerCase().contains('kel')) {
-          final lineText = recognizedText.findAndClean(line, 'kel/desa') ??
-              recognizedText.findAndClean(line, 'keldesa') ??
-              recognizedText.findAndClean(line, 'desa');
-          if (lineText != null) {
-            subDistrict = lineText
-                .cleanse('kel/desa')
-                .cleanse('keldesa')
-                .cleanse('desa')
-                .filterNumberToAlphabet()
-                .trim();
-          }
-          if (kDebugMode) {
-            print('Text: $text');
-            print('Line Text: $lineText');
+        if (subDistrict == null &&
+            (lowerText.contains('desa') ||
+                lowerText.contains('kel') ||
+                lowerText.contains('kel/desa') ||
+                lowerText.contains('kelurahan') ||
+                lowerText.contains('kevdesa') ||
+                lowerText.contains('kev/desa'))) {
+          if (!lowerText.contains('kelamin')) {
+            final lineText =
+                recognizedText.findKtpFieldValue(line, 'kel/desa') ??
+                    recognizedText.findKtpFieldValue(line, 'kelurahan') ??
+                    recognizedText.findKtpFieldValue(line, 'kevdesa') ??
+                    recognizedText.findKtpFieldValue(line, 'kev/desa') ??
+                    recognizedText.findAndClean(line, 'kel/desa') ??
+                    recognizedText.findAndClean(line, 'keldesa') ??
+                    recognizedText.findAndClean(line, 'kevdesa') ??
+                    recognizedText.findAndClean(line, 'desa');
+
+            if (lineText != null) {
+              String cleanedSub =
+                  lineText.removeKtpLabelPrefix().cleanKtpValue();
+              // Hapus variasi awalan kel/desa/kev/kevdesa jika menempel
+              cleanedSub = cleanedSub
+                  .replaceFirst(
+                      RegExp(
+                          r'^(kel\/desa|keldesa|kev\/desa|kevdesa|kelurahan|desa|kel|kev)[\s\:\.\=]*',
+                          caseSensitive: false),
+                      '')
+                  .trim();
+
+              // Jika huruf pertama adalah 'I' akibat noise garis vertikal sebelum kata (misal 'IEPUS' -> 'TEPUS' jika mirip dengan district)
+              if (district != null &&
+                  cleanedSub.startsWith('I') &&
+                  cleanedSub.length == district.length &&
+                  district.startsWith('T') &&
+                  cleanedSub.substring(1).toUpperCase() ==
+                      district.substring(1).toUpperCase()) {
+                cleanedSub = district;
+              }
+
+              // Jika huruf pertama adalah 'I' akibat noise garis vertikal sebelum kata (misal 'IEPUS' -> 'TEPUS' jika mirip dengan district)
+              if (district != null &&
+                  cleanedSub.startsWith('I') &&
+                  cleanedSub.length == district.length &&
+                  district.startsWith('T') &&
+                  cleanedSub.substring(1).toUpperCase() ==
+                      district.substring(1).toUpperCase()) {
+                cleanedSub = district;
+              }
+
+              final upperSub = cleanedSub
+                  .toUpperCase()
+                  .replaceAll('-', '')
+                  .replaceAll(' ', '');
+              if (cleanedSub.length >= 3 &&
+                  !upperSub.contains('LAKILAKI') &&
+                  !upperSub.contains('PEREMPUAN') &&
+                  !cleanedSub.toLowerCase().startsWith('kel') &&
+                  !cleanedSub.toLowerCase().startsWith('kev') &&
+                  !cleanedSub.toLowerCase().startsWith('desa')) {
+                subDistrict = cleanedSub.toUpperCase();
+              }
+            }
+            if (kDebugMode) {
+              print('SubDistrict extracted: $subDistrict from $lineText');
+            }
           }
         }
 
         // Extract District (Kecamatan).
         if (district == null &&
-            (text.toLowerCase().contains('kecamatan') ||
-                text.toLowerCase().contains('kecamalan') ||
-                text.toLowerCase().trim().startsWith('kec.') ||
-                text.toLowerCase().trim().startsWith('kec '))) {
-          final lineText = recognizedText.findAndClean(line, 'kecamatan') ??
-              recognizedText.findAndClean(line, 'kecamalan') ??
-              recognizedText.findAndClean(line, 'kec.');
-          if (lineText != null) {
-            district = lineText
-                .cleanse('kecamatan')
-                .cleanse('kecamalan')
-                .cleanse('kec.')
-                .filterNumberToAlphabet()
-                .trim();
+            (lowerText.contains('kecamatan') ||
+                lowerText.contains('kecamalan') ||
+                lowerText.trim().startsWith('kec.') ||
+                lowerText.trim().startsWith('kec '))) {
+          final lineText =
+              recognizedText.findKtpFieldValue(line, 'kecamatan') ??
+                  recognizedText.findAndClean(line, 'kecamatan') ??
+                  recognizedText.findAndClean(line, 'kecamalan') ??
+                  recognizedText.findAndClean(line, 'kec.') ??
+                  text.cleanse('kecamatan');
+
+          String cleanedDistrict =
+              lineText.removeKtpLabelPrefix().cleanKtpValue();
+          // Tangani jika label "KECAMATAN" atau typo "KECAMALAN" menempel dengan nilai kata di depannya
+          cleanedDistrict = cleanedDistrict.replaceFirst(
+              RegExp(r'^(kecamatan|kecamalan|kec)[\s\.\:\=]*',
+                  caseSensitive: false),
+              '');
+          if (cleanedDistrict.isNotEmpty &&
+              cleanedDistrict.toLowerCase() != 'kecamatan' &&
+              cleanedDistrict.toLowerCase() != 'kecamalan') {
+            district = cleanedDistrict.toUpperCase();
           }
           if (kDebugMode) {
-            print('Text: $text');
-            print('Line Text: $lineText');
+            print('District extracted: $district from $lineText');
           }
         }
 
         // Extract Religion.
         if (religion == null &&
-            (text.toLowerCase().contains('agama') ||
-                text.toLowerCase().contains('gama'))) {
-          final lineText = recognizedText.findAndClean(line, 'agama');
-          religion = lineText
-              ?.filterNumberToAlphabet()
-              .correctWord(_expectedWords[_religionKey]!);
+            (lowerText.contains('agama') || lowerText.contains('gama'))) {
+          final lineText = recognizedText.findKtpFieldValue(line, 'agama') ??
+              recognizedText.findAndClean(line, 'agama');
+          if (lineText != null) {
+            religion = lineText
+                .removeKtpLabelPrefix()
+                .cleanKtpValue()
+                .correctWord(_expectedWords[_religionKey]!);
+          }
           if (kDebugMode) {
-            print('Text: $text');
-            print('Line Text: $lineText');
+            print('Religion extracted: $religion from $lineText');
           }
         }
 
         // Extract Marital Status.
         if (marital == null &&
-            (text.toLowerCase().contains('perkawinan') ||
-                text.toLowerCase().contains('status'))) {
+            (lowerText.contains('perkawinan') ||
+                lowerText.contains('status'))) {
           final lineText =
-              recognizedText.findAndClean(line, 'status perkawinan') ??
-                  recognizedText.findAndClean(line, 'perkawinan');
-          marital = lineText
-              ?.filterNumberToAlphabet()
-              .correctWord(_expectedWords[_maritalKey]!);
+              recognizedText.findKtpFieldValue(line, 'status perkawinan') ??
+                  recognizedText.findAndClean(line, 'status perkawinan') ??
+                  recognizedText.findAndClean(line, 'perkawinan') ??
+                  text;
+          final cleaned =
+              lineText.removeKtpLabelPrefix().cleanKtpValue().toUpperCase();
+          if (cleaned.contains('BELUM KAWIN') ||
+              cleaned.contains('BELUMKAWIN') ||
+              cleaned.contains('BELUM')) {
+            marital = 'BELUM KAWIN';
+          } else if (cleaned.contains('CERAI MATI')) {
+            marital = 'CERAI MATI';
+          } else if (cleaned.contains('CERAI HIDUP')) {
+            marital = 'CERAI HIDUP';
+          } else if (cleaned.contains('KAWIN')) {
+            marital = 'KAWIN';
+          } else {
+            marital = lineText
+                .removeKtpLabelPrefix()
+                .cleanKtpValue()
+                .correctWord(_expectedWords[_maritalKey]!);
+          }
           if (kDebugMode) {
-            print('Text: $text');
-            print('Line Text: $lineText');
+            print('Marital extracted: $marital from $lineText');
           }
         }
 
         // Extract Occupation.
         if (occupation == null &&
-            (text.toLowerCase().contains('pekerjaan') ||
-                text.toLowerCase().contains('pekeriaan') ||
-                text.toLowerCase().contains('kerjaan'))) {
-          final lineText = recognizedText.findAndClean(line, 'pekerjaan') ??
-              recognizedText.findAndClean(line, 'pekeriaan') ??
-              recognizedText.findAndClean(line, 'kerjaan');
-          occupation = lineText?.filterNumberToAlphabet().trim();
+            (lowerText.contains('pekerjaan') ||
+                lowerText.contains('pekeriaan') ||
+                lowerText.contains('kerjaan'))) {
+          final lineText =
+              recognizedText.findKtpFieldValue(line, 'pekerjaan') ??
+                  recognizedText.findAndClean(line, 'pekerjaan') ??
+                  recognizedText.findAndClean(line, 'pekeriaan') ??
+                  recognizedText.findAndClean(line, 'kerjaan');
+          if (lineText != null) {
+            String occ =
+                lineText.removeKtpLabelPrefix().cleanKtpValue().toUpperCase();
+            // Pekerjaan tidak boleh berformat tanggal atau kata administratif
+            if (!occ.contains('KABUPATEN') &&
+                !occ.contains('PROVINSI') &&
+                !occ.contains('KOTA') &&
+                (city == null || !occ.contains(city)) &&
+                !RegExp(r'\d{2}[\-\/]\d{2}[\-\/]\d{4}').hasMatch(occ)) {
+              if (occ.startsWith('AJAR/MAHASISWA') ||
+                  occ.contains('MAHASISWA') ||
+                  occ.contains('PELAJAR')) {
+                occ = 'PELAJAR/MAHASISWA';
+              }
+              if (occ.isNotEmpty) {
+                occupation = occ;
+              }
+            }
+          }
           if (kDebugMode) {
-            print('Text: $text');
-            print('Line Text: $lineText');
+            print('Occupation extracted: $occupation from $lineText');
           }
         }
 
         // Extract Nationality.
         if (nationality == null &&
-            (text.toLowerCase().contains('kewarganegaraan') ||
-                text.toLowerCase().contains('kewarga') ||
-                text.toLowerCase().contains('warganegara'))) {
+            (lowerText.contains('kewarganegaraan') ||
+                lowerText.contains('kewarga') ||
+                lowerText.contains('warganegara'))) {
           final lineText =
-              recognizedText.findAndClean(line, 'kewarganegaraan') ??
+              recognizedText.findKtpFieldValue(line, 'kewarganegaraan') ??
+                  recognizedText.findAndClean(line, 'kewarganegaraan') ??
                   recognizedText.findAndClean(line, 'kewarga');
-          nationality = lineText
-              ?.filterNumberToAlphabet()
-              .correctWord(_expectedWords[_nationalityKey]!);
+          if (lineText != null) {
+            nationality = lineText
+                .removeKtpLabelPrefix()
+                .cleanKtpValue()
+                .correctWord(_expectedWords[_nationalityKey]!);
+          }
           if (kDebugMode) {
-            print('Text: $text');
-            print('Line Text: $lineText');
+            print('Nationality extracted: $nationality from $lineText');
           }
         }
 
         // Extract Valid Until date.
         if (validUntil == null &&
-            (text.toLowerCase().contains('berlaku') ||
-                text.toLowerCase().contains('hingga'))) {
+            (lowerText.contains('berlaku') || lowerText.contains('hingga'))) {
           final lineText =
-              recognizedText.findAndClean(line, 'berlaku hingga') ??
+              recognizedText.findKtpFieldValue(line, 'berlaku hingga') ??
+                  recognizedText.findAndClean(line, 'berlaku hingga') ??
                   recognizedText.findAndClean(line, 'berlaku');
-          validUntil = lineText?.filterNumberToAlphabet().trim();
+          if (lineText != null) {
+            validUntil =
+                lineText.removeKtpLabelPrefix().cleanKtpValue().toUpperCase();
+          }
           if (kDebugMode) {
-            print('Text: $text');
-            print('Line Text: $lineText');
+            print('ValidUntil extracted: $validUntil from $lineText');
           }
         }
       }
@@ -810,6 +955,21 @@ class KtpExtractor {
         nationality = 'WNI';
       } else if (upperText.contains('WNA')) {
         nationality = 'WNA';
+      }
+    }
+
+    // A valid NIK encodes birth date and gender; trust it as fallback over fuzzy text guesses.
+    final String? validNik = (nik?.isPlausibleNik ?? false) ? nik : null;
+    if (validNik != null) {
+      final int nikDay = int.parse(validNik.substring(6, 8));
+      if (gender == null || gender.isEmpty) {
+        gender = nikDay > 40 ? 'PEREMPUAN' : 'LAKI-LAKI';
+      }
+      if (birthDay == null || birthDay.isEmpty) {
+        final int yy = int.parse(validNik.substring(10, 12));
+        final int century = 2000 + yy > DateTime.now().year ? 1900 : 2000;
+        birthDay = '${(nikDay % 40).toString().padLeft(2, '0')}-'
+            '${validNik.substring(8, 10)}-${century + yy}';
       }
     }
 
@@ -980,7 +1140,10 @@ class KtpExtractor {
 
     if (marital == null || marital.isEmpty) {
       final upperText = recognizedText.text.toUpperCase();
-      if (upperText.contains('BELUM KAWIN')) {
+      if (upperText.contains('BELUM KAWIN') ||
+          upperText.contains('BELUMKAWIN') ||
+          upperText.contains('BELUM KAW') ||
+          upperText.contains('BELUM')) {
         marital = 'BELUM KAWIN';
       } else if (upperText.contains('CERAI MATI')) {
         marital = 'CERAI MATI';
@@ -990,6 +1153,237 @@ class KtpExtractor {
         marital = 'KAWIN';
       }
     }
+
+    // Post-processing fallback:
+    // 0. Fallback NIK scanning across all lines jika belum tertangkap
+    if (nik == null || nik.isEmpty) {
+      for (final block in recognizedText.blocks) {
+        for (final line in block.lines) {
+          final cand = line.text.toNikCandidate();
+          if (cand != null) {
+            nik = cand;
+            break;
+          }
+        }
+        if (nik != null) break;
+      }
+
+      // Jika masih null, fallback scanning baris yang memiliki 16 digit menggunakan filterNumbersOnly legacy
+      if (nik == null || nik.isEmpty) {
+        for (final block in recognizedText.blocks) {
+          for (final line in block.lines) {
+            final digits = line.text.filterNumbersOnly();
+            if (digits.length == 16) {
+              nik = digits;
+              break;
+            }
+          }
+          if (nik != null) break;
+        }
+      }
+    }
+
+    // 1. Fallback Tanggal Lahir jika belum tertangkap
+    if (birthDay == null || birthDay.isEmpty) {
+      for (final block in recognizedText.blocks) {
+        for (final line in block.lines) {
+          final candidate = line.text.toBirthDateCandidate();
+          if (candidate != null) {
+            birthDay = candidate;
+            break;
+          }
+        }
+        if (birthDay != null) break;
+      }
+    }
+
+    // 2. Fallback Jenis Kelamin jika belum tertangkap
+    if (gender == null || gender.isEmpty) {
+      final upperText = recognizedText.text.toUpperCase();
+      if (upperText.contains('LAKI') || upperText.contains('LAK-LAKI')) {
+        gender = 'LAKI-LAKI';
+      } else if (upperText.contains('PEREMPUAN') ||
+          upperText.contains('REMPUAN')) {
+        gender = 'PEREMPUAN';
+      }
+    }
+
+    // 2.5 Fallback Nama jika masih null
+    if (name == null || name.isEmpty) {
+      for (final block in recognizedText.blocks) {
+        for (final line in block.lines) {
+          final uLine = line.text.toUpperCase().trim();
+          if (uLine.startsWith('NAMA') || uLine.contains('NAMA')) {
+            final cleaned = recognizedText.findKtpFieldValue(line, 'nama') ??
+                recognizedText.findAndClean(line, 'nama') ??
+                line.text.cleanse('nama');
+            final cand = cleaned.cleanKtpName();
+            if (cand.isNotEmpty && cand != 'NAMA') {
+              name = cand;
+              break;
+            }
+          }
+        }
+        if (name != null) break;
+      }
+    }
+
+    // 3. Fallback Sub-District (Kel/Desa) dan District (Kecamatan)
+    final upperAll = recognizedText.text.toUpperCase();
+    if (district != null) {
+      // Jika subDistrict diawali noise 'I' padahal cocok dengan district (contoh 'IEPUS' vs 'TEPUS')
+      if (subDistrict != null &&
+          subDistrict.startsWith('I') &&
+          district.startsWith('T') &&
+          subDistrict.substring(1) == district.substring(1)) {
+        subDistrict = district;
+      }
+
+      if (subDistrict == null || subDistrict.isEmpty) {
+        // Cek apakah nama kecamatan muncul berulang di teks (seperti Kelurahan X, Kecamatan X)
+        final matches =
+            RegExp('\\b${RegExp.escape(district)}\\b').allMatches(upperAll);
+        if (matches.length >= 2) {
+          subDistrict = district;
+        }
+      }
+    }
+
+    // 4. Fallback RT/RW dan Alamat scanning jika masih kosong
+    if (rt == null || rw == null) {
+      for (final block in recognizedText.blocks) {
+        for (final line in block.lines) {
+          final uLine = line.text.toUpperCase();
+          final match = RegExp(
+                  r'\b([0-9OIlBZzDeLT]{1,3})\s*[\/\|\s]\s*([0-9OIlBZzDeLT]{1,3})\b')
+              .firstMatch(uLine);
+          if (match != null) {
+            String rawRt = match.group(1)?.filterAlphabetToNumber() ?? '';
+            String rawRw = match.group(2)?.filterAlphabetToNumber() ?? '';
+            if (rawRw.length < 3 && rawRw.isNotEmpty) {
+              rawRw = rawRw.padLeft(3, '0');
+            }
+            if (rawRt.length < 3 && rawRt.isNotEmpty) {
+              rawRt = rawRt.padLeft(3, '0');
+            }
+            rt ??= rawRt;
+            rw ??= rawRw;
+            break;
+          }
+        }
+        if (rt != null && rw != null) break;
+      }
+    }
+
+    if (address == null || address.isEmpty) {
+      for (final block in recognizedText.blocks) {
+        for (final line in block.lines) {
+          final uLine = line.text.toUpperCase().trim();
+          // Cek pola alamat umum (nama blok, jalan, dusun, kampung, dll)
+          if (!uLine.startsWith('PROVINSI') &&
+              !uLine.startsWith('KABUPATEN') &&
+              !uLine.startsWith('KOTA') &&
+              !uLine.startsWith('NIK') &&
+              !uLine.startsWith('NAMA') &&
+              !uLine.startsWith('TEMPAT') &&
+              !uLine.startsWith('JENIS') &&
+              !uLine.startsWith('AGAMA') &&
+              !uLine.startsWith('STATUS') &&
+              !uLine.startsWith('PEKERJAAN') &&
+              !uLine.startsWith('KEWARGA') &&
+              !uLine.startsWith('BERLAKU')) {
+            if (uLine.contains('JL.') ||
+                uLine.contains('JALAN') ||
+                uLine.contains('DUSUN') ||
+                uLine.contains('KAMPUNG') ||
+                uLine.contains('BLOK') ||
+                uLine.contains('GANG') ||
+                RegExp(r'\b(DSN|KP|GG)\.?\b').hasMatch(uLine)) {
+              final val = line.text.removeKtpLabelPrefix().cleanKtpValue();
+              if (val.isNotEmpty && !val.toUpperCase().startsWith('ALAMAT')) {
+                address = val;
+                break;
+              }
+            }
+          }
+        }
+        if (address != null) break;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Smart Cross-Validation & Consistency Enrichment (Pre-Dukcapil eKYC)
+    // -------------------------------------------------------------------------
+    final List<String> notes = [];
+    double score = 0.0;
+
+    // A. Validasi dan Penyelarasan Wilayah dari NIK (Provinsi & Kabupaten)
+    if (nik != null && nik.length >= 4) {
+      final code2 = nik.substring(0, 2);
+      final code4 = nik.substring(0, 4);
+      final expectedProv = KtpRegionData.getProvinceByCode(code2);
+      final expectedRegency = KtpRegionData.getRegencyByCode(code4);
+
+      if (expectedProv != null) {
+        if (province == null || province.isEmpty) {
+          province = expectedProv;
+          notes.add('Provinsi diisi otomatis dari NIK ($expectedProv)');
+        } else if (KtpRegionData.isProvinceMatching(nik, province)) {
+          score += 0.15;
+        } else {
+          notes
+              .add('Peringatan: Teks provinsi berbeda dengan kode wilayah NIK');
+        }
+      }
+
+      if (expectedRegency != null) {
+        if (city == null || city.isEmpty) {
+          city = expectedRegency;
+          notes
+              .add('Kota/Kabupaten diisi otomatis dari NIK ($expectedRegency)');
+        } else if (city.toUpperCase().contains(
+            expectedRegency.replaceAll(RegExp(r'^(KABUPATEN|KOTA)\s+'), ''))) {
+          score += 0.15;
+        }
+      }
+    }
+
+    // B. Validasi Semantik NIK (16-Digit, Format Tanggal, Serial != 0000)
+    if (nik != null && nik.isPlausibleNik) {
+      score += 0.30;
+    } else if (nik != null && nik.length == 16) {
+      score += 0.15;
+    } else {
+      notes.add('Peringatan: NIK tidak valid 16 digit');
+    }
+
+    // C. Validasi Keselarasan Tanggal Lahir & Gender terhadap NIK
+    if (nik != null && nik.isPlausibleNik) {
+      final int nikDay = int.parse(nik.substring(6, 8));
+      final String expectedGender = nikDay > 40 ? 'PEREMPUAN' : 'LAKI-LAKI';
+      final int rawDay = nikDay > 40 ? nikDay - 40 : nikDay;
+      final String expectedBirthPattern =
+          '${rawDay.toString().padLeft(2, '0')}-${nik.substring(8, 10)}';
+
+      if (gender == expectedGender) {
+        score += 0.10;
+      }
+      if (birthDay != null && birthDay.startsWith(expectedBirthPattern)) {
+        score += 0.10;
+      }
+    }
+
+    // D. Kelengkapan Identitas Kunci (Nama, TTL, Alamat)
+    if (name != null && name.length >= 3) score += 0.10;
+    if (placeBirth != null && placeBirth.isNotEmpty) score += 0.05;
+    if (address != null && address.isNotEmpty) score += 0.05;
+
+    // Normalisasi skor (0.0 s/d 1.0)
+    final double confidenceScore = score.clamp(0.0, 1.0);
+    final bool isDukcapilReady = (nik != null && nik.isPlausibleNik) &&
+        (name != null && name.isNotEmpty) &&
+        (birthDay != null && birthDay.isNotEmpty) &&
+        (gender != null && gender.isNotEmpty);
 
     if (kDebugMode) {
       print('========================================');
@@ -1010,6 +1404,8 @@ class KtpExtractor {
       print('Occupation: $occupation');
       print('Nationality: $nationality');
       print('Valid Until: $validUntil');
+      print('Confidence Score: ${(confidenceScore * 100).toStringAsFixed(1)}%');
+      print('Dukcapil Ready: $isDukcapilReady');
       print('============= END RESULT ===============');
       print('========================================');
     }
@@ -1035,6 +1431,9 @@ class KtpExtractor {
       validUntil: validUntil,
       bloodType: bloodType,
       rawText: recognizedText.text,
+      confidenceScore: double.parse(confidenceScore.toStringAsFixed(2)),
+      isDukcapilReady: isDukcapilReady,
+      validationNotes: notes,
     );
   }
 
@@ -1355,7 +1754,8 @@ class KtpExtractor {
     String rawText, {
     SuratSehatValidationOptions options = const SuratSehatValidationOptions(),
   }) {
-    return SuratSehatExtractorHelper.validateFromText(rawText, options: options);
+    return SuratSehatExtractorHelper.validateFromText(rawText,
+        options: options);
   }
 
   /// Convenience boolean check to quickly verify if an image is a Surat Keterangan Sehat.

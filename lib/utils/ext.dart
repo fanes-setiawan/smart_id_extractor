@@ -28,6 +28,7 @@ extension TextLineExt on RecognizedText {
     'kecamatan',
     'kecamalan',
     'kec',
+    'kel',
     'agama',
     'status',
     'perkawinan',
@@ -55,7 +56,8 @@ extension TextLineExt on RecognizedText {
         .replaceAll('-', '')
         .replaceAll(' ', '')
         .trim();
-    if (_knownLabels.any((l) => l.replaceAll(RegExp(r'[\/\.\-\s]'), '') == cleaned)) {
+    if (_knownLabels
+        .any((l) => l.replaceAll(RegExp(r'[\/\.\-\s]'), '') == cleaned)) {
       return true;
     }
     return false;
@@ -86,8 +88,8 @@ extension TextLineExt on RecognizedText {
     final double top = line.boundingBox.top;
     final double bottom = line.boundingBox.bottom;
     final double height = bottom - top;
-    // Gunakan toleransi vertikal yang fleksibel terhadap kemiringan/variasi baris KTP (~40% tinggi teks)
-    final double verticalTolerance = (height * 0.40).clamp(4.0, 14.0);
+    // Gunakan toleransi vertikal yang fleksibel terhadap kemiringan/variasi baris KTP (~50% tinggi teks)
+    final double verticalTolerance = (height * 0.50).clamp(6.0, 20.0);
     final double minLeft = line.boundingBox.left + 5;
 
     final List<TextLine> result = [];
@@ -115,6 +117,42 @@ extension TextLineExt on RecognizedText {
       final leftB = b.boundingBox.left;
       return leftA < leftB ? a : b;
     });
+  }
+
+  /// Menemukan nilai field KTP dengan strategi berlapis:
+  /// 1. Cek teks di sebelah kanan (inline) secara spasial terlebih dahulu
+  /// 2. Cek apakah value ada di baris yang sama setelah membuang kata kunci key
+  String? findKtpFieldValue(TextLine line, String key) {
+    // 1. Cek apakah ada TextLine di sebelah kanan label pada baris yang sama (inline)
+    final inlineLine = findInline(line);
+    if (inlineLine != null) {
+      final cleanedInline = inlineLine.text.cleanKtpValue();
+      if (cleanedInline.isNotEmpty && !_isPureLabel(cleanedInline)) {
+        return cleanedInline;
+      }
+    }
+
+    // 2. Jika key dan value berada di satu TextLine yang sama (misal "Nama : FANES SETIAWAN")
+    // Bersihkan kata kunci spesifik 'key' dari awal
+    final rawText = line.text.trim();
+    final lowerRaw = rawText.toLowerCase();
+    final lowerKey = key.toLowerCase();
+
+    if (lowerRaw.startsWith(lowerKey)) {
+      final remainder = rawText.substring(key.length);
+      final cleaned = remainder.cleanKtpValue();
+      if (cleaned.isNotEmpty && !_isPureLabel(cleaned)) {
+        return cleaned;
+      }
+    }
+
+    // Fallback pembersihan label prefix umum
+    final cleanedSameLine = line.text.removeKtpLabelPrefix().cleanKtpValue();
+    if (cleanedSameLine.isNotEmpty && !_isPureLabel(cleanedSameLine)) {
+      return cleanedSameLine;
+    }
+
+    return null;
   }
 }
 
@@ -281,5 +319,290 @@ extension StringExtension on String {
     }
 
     return mrzLines;
+  }
+
+  // ===========================================================================
+  // KTP OCR NORMALIZATION & LABEL REMOVAL (PHASE 1)
+  // ===========================================================================
+
+  /// Daftar label standar pada KTP Indonesia (termasuk variasi OCR).
+  static const List<String> _ktpStandardLabels = [
+    'tempat/tgl lahir',
+    'tempat/tgl. lahir',
+    'tempat/tanggal lahir',
+    'tempat / tgl lahir',
+    'tempat tgl lahir',
+    'status perkawinan',
+    'kewarganegaraan',
+    'kewarga negaraan',
+    'berlaku hingga',
+    'berlakuhingga',
+    'berlaku s/d',
+    'berlaku sd',
+    'jenis kelamin',
+    'golongan darah',
+    'gol. darah',
+    'gol darah',
+    'tempat/tgl',
+    'tempattgl',
+    'tempat lahir',
+    'tgl lahir',
+    'kel/desa',
+    'kel./desa',
+    'kel / desa',
+    'kelurahan',
+    'keldesa',
+    'kecamatan',
+    'kecamalan',
+    'pekerjaan',
+    'pekeriaan',
+    'alamat',
+    'rt/rw',
+    'rt / rw',
+    'agama',
+    'nama',
+    'desa',
+    'nik',
+    'rt',
+    'rw',
+    'kel',
+    'kec',
+  ];
+
+  /// Menghapus label KTP jika berada di awal teks baris OCR.
+  ///
+  /// Hanya menghapus jika label berada di awal teks (prefix) dan diikuti oleh
+  /// delimiter seperti ':', '=', '-', spasi, atau batas kata.
+  /// Tidak menggunakan replace global untuk mencegah terhapusnya kata di tengah
+  /// atau bagian dari nilai (misal: "Nama" di tengah kalimat atau kata nama orang).
+  String removeKtpLabelPrefix() {
+    String trimmed = trim();
+    if (trimmed.isEmpty) return trimmed;
+
+    final lower = trimmed.toLowerCase();
+
+    // Sort label berdasarkan panjang kata menurun agar frasa panjang dicocokkan terlebih dahulu
+    for (final label in _ktpStandardLabels) {
+      if (lower.startsWith(label)) {
+        final remainder = trimmed.substring(label.length);
+
+        // Jika setelah label masih tersisa teks, pastikan dibatasi oleh tanda baca atau spasi
+        if (remainder.isEmpty) {
+          return '';
+        }
+
+        final firstChar = remainder[0];
+        if (firstChar == ':' ||
+            firstChar == '=' ||
+            firstChar == '-' ||
+            firstChar == ' ' ||
+            firstChar == '\t' ||
+            firstChar == '.') {
+          // Bersihkan sisa delimiter di awal nilai
+          String cleanedValue = remainder;
+          while (cleanedValue.isNotEmpty &&
+              (cleanedValue[0] == ':' ||
+                  cleanedValue[0] == '=' ||
+                  cleanedValue[0] == '-' ||
+                  cleanedValue[0] == ' ' ||
+                  cleanedValue[0] == '\t' ||
+                  cleanedValue[0] == '.')) {
+            cleanedValue = cleanedValue.substring(1);
+          }
+          return cleanedValue.trim();
+        }
+      }
+    }
+
+    return trimmed;
+  }
+
+  /// Membuat kandidat NIK 16 digit yang aman dari teks hasil OCR.
+  ///
+  /// Hanya mengoreksi karakter ambigu yang sangat umum dalam konteks numerik:
+  /// - 'O', 'o' -> '0'
+  /// - 'I', 'i', 'l', '|' -> '1'
+  ///
+  /// Tidak mengubah karakter B, S, Z, D, A, e secara otomatis demi menjaga
+  /// integritas data dan mencegah false positive dari teks non-angka.
+  ///
+  /// Mengembalikan kandidat 16 digit jika ditemukan, atau null jika tidak valid.
+  String? toNikCandidate() {
+    final rawTrimmed = trim();
+    if (rawTrimmed.isEmpty) return null;
+
+    // Bersihkan prefix label NIK terlebih dahulu jika ada
+    final withoutLabel = rawTrimmed.removeKtpLabelPrefix();
+
+    // Lakukan normalisasi karakter ambigu OCR yang aman untuk angka:
+    // O/o -> 0, I/i/l/| -> 1
+    final normalized = withoutLabel
+        .replaceAll('O', '0')
+        .replaceAll('o', '0')
+        .replaceAll('I', '1')
+        .replaceAll('i', '1')
+        .replaceAll('l', '1')
+        .replaceAll('|', '1');
+
+    // Ekstrak digit saja
+    String digitsOnly = normalized.replaceAll(RegExp(r'[^0-9]'), '');
+
+    // NIK Indonesia harus tepat 16 digit
+    if (digitsOnly.length == 16) {
+      return digitsOnly;
+    }
+
+    return null;
+  }
+
+  /// Mengecek apakah teks memiliki potensi/kandidat NIK 16 digit yang valid.
+  bool isValidNikCandidate() {
+    return toNikCandidate() != null;
+  }
+
+  /// Structural Indonesian NIK check:
+  /// - 6-digit wilayah (provinsi 11-99)
+  /// - DDMMYY tanggal lahir (DD 1-31 untuk pria, 41-71 untuk wanita karena +40)
+  /// - Bulan lahir 01-12
+  /// - 4-digit nomor urut (tidak boleh 0000)
+  ///
+  /// Menolak noise teks OCR yang kebetulan memiliki 16 digit angka.
+  bool get isPlausibleNik {
+    if (!RegExp(r'^\d{16}$').hasMatch(this)) return false;
+    final int province = int.parse(substring(0, 2));
+    final int day = int.parse(substring(6, 8));
+    final int month = int.parse(substring(8, 10));
+    final bool dayOk = (day >= 1 && day <= 31) || (day >= 41 && day <= 71);
+    return province >= 11 &&
+        dayOk &&
+        month >= 1 &&
+        month <= 12 &&
+        substring(12) != '0000';
+  }
+
+  /// Normalisasi kandidat tanggal lahir KTP (format DD-MM-YYYY, DD/MM/YYYY, DD.MM.YYYY).
+  ///
+  /// Hanya mengoreksi karakter OCR ambigu ('O'/'o' -> '0', 'I'/'i'/'l'/'|' -> '1')
+  /// dalam konteks segmentasi tanggal numerik.
+  /// Melakukan validasi kalender dasar (hari 1-31, bulan 1-12, tahun 1900-2099).
+  String? toBirthDateCandidate() {
+    final rawTrimmed = trim();
+    if (rawTrimmed.isEmpty) return null;
+
+    // Bersihkan label jika ada
+    final text = rawTrimmed.removeKtpLabelPrefix();
+
+    // Normalisasi karakter ambigu angka
+    final normalized = text
+        .replaceAll('O', '0')
+        .replaceAll('o', '0')
+        .replaceAll('I', '1')
+        .replaceAll('i', '1')
+        .replaceAll('l', '1')
+        .replaceAll('|', '1');
+
+    // Regex mencocokkan pola tanggal DD-MM-YYYY / DD/MM/YYYY / DD.MM.YYYY
+    final dateRegex = RegExp(r'(\d{1,2})[\-\/\.](\d{1,2})[\-\/\.](\d{4})');
+    final match = dateRegex.firstMatch(normalized);
+
+    if (match != null) {
+      final dayStr = match.group(1)!.padLeft(2, '0');
+      final monthStr = match.group(2)!.padLeft(2, '0');
+      final yearStr = match.group(3)!;
+
+      final day = int.tryParse(dayStr) ?? 0;
+      final month = int.tryParse(monthStr) ?? 0;
+      final year = int.tryParse(yearStr) ?? 0;
+
+      // Validasi kalender sederhana
+      if (month >= 1 &&
+          month <= 12 &&
+          day >= 1 &&
+          day <= 31 &&
+          year >= 1900 &&
+          year <= 2099) {
+        // Cek validitas hari terhadap bulan
+        const daysInMonths = [
+          0,
+          31,
+          29,
+          31,
+          30,
+          31,
+          30,
+          31,
+          31,
+          30,
+          31,
+          30,
+          31
+        ];
+        if (day <= daysInMonths[month]) {
+          return '$dayStr-$monthStr-$yearStr';
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /// Membersihkan teks umum KTP (seperti Nama, Alamat, Tempat Lahir) dengan aman:
+  /// - Menghapus prefix label KTP jika ada
+  /// - Menghapus whitespace berlebih
+  /// - Menormalisasi angka romawi umum pada alamat KTP (misal dusun/RW: 'IHI' -> 'III')
+  /// - Mempertahankan nilai asli tanpa konversi angka/huruf global
+  String cleanKtpValue() {
+    final cleaned = removeKtpLabelPrefix();
+    // Hilangkan karakter delimiter awal yang tersisa (titik dua, sama dengan, dsb)
+    String result = cleaned
+        .replaceAll(RegExp(r'^[:=\-\s\.]+'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    // Koreksi typo angka romawi umum di akhir kata alamat/dusun (contoh OCR membaca huruf H sebagai II: 'IHI' -> 'III')
+    result = result.replaceAllMapped(
+      RegExp(r'\b(IHI|IH|HI)\b', caseSensitive: false),
+      (match) {
+        final m = match.group(1)!.toUpperCase();
+        if (m == 'IHI') return 'III';
+        if (m == 'IH' || m == 'HI') return 'II';
+        return m;
+      },
+    );
+
+    return result;
+  }
+
+  /// Membersihkan teks Nama KTP:
+  /// - Menghapus prefix label 'Nama'
+  /// - Membersihkan karakter delimiter di awal (:, =, -, .)
+  /// - Menghilangkan noise karakter tunggal (seperti 's' di 'FANESs' akibat watermark/artefak)
+  /// - Menghilangkan angka jika ada yang tercampur di nama
+  /// - Menghasilkan uppercase standar KTP
+  String cleanKtpName() {
+    String cleaned = cleanKtpValue();
+    if (cleaned.isEmpty) return cleaned;
+
+    // Pisahkan per kata untuk membersihkan noise OCR pada nama
+    final words = cleaned.split(RegExp(r'\s+'));
+    final cleanedWords = <String>[];
+
+    for (var word in words) {
+      // Hapus karakter non-alfabet
+      word = word.replaceAll(RegExp(r'[^a-zA-Z]'), '');
+      if (word.isEmpty) continue;
+
+      // Tangani kasus artefak huruf kecil di akhir kata kapital (misal "FANESs" -> "FANES")
+      if (word.length > 2 &&
+          word.substring(0, word.length - 1) ==
+              word.substring(0, word.length - 1).toUpperCase() &&
+          word[word.length - 1] == word[word.length - 1].toLowerCase()) {
+        word = word.substring(0, word.length - 1);
+      }
+
+      cleanedWords.add(word.toUpperCase());
+    }
+
+    return cleanedWords.join(' ');
   }
 }
