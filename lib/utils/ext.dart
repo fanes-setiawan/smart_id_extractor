@@ -559,9 +559,8 @@ extension StringExtension on String {
     if (raw.isEmpty) return null;
 
     // Bersihkan kata label 'rt' atau 'rw' yang muncul di tengah teks (misal: "RT 003 RW 008" -> "003 / 008")
-    raw = raw
-        .replaceAll(RegExp(r'\brt\b', caseSensitive: false), ' ')
-        .replaceAll(RegExp(r'\brw\b', caseSensitive: false), '/');
+    raw = raw.replaceAll(RegExp(r'\brt\b', caseSensitive: false), ' ')
+             .replaceAll(RegExp(r'\brw\b', caseSensitive: false), '/');
 
     // Normalisasi karakter OCR yang sering tertukar di area nomor RT/RW
     final normalized = raw

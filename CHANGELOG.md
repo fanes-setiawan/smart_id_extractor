@@ -1,3 +1,13 @@
+## 1.1.1
+
+### Performance & Extraction Optimizations
+- **Optimized RT/RW Parsing (`parseRtRwCandidate`)**:
+  - Implemented lightweight, zero-overhead regex parser for RT/RW fields.
+  - Multi-delimiter resilience: supports `/`, `-`, `:`, `.`, spaces, and explicit `RT ... RW ...` text.
+  - Seamless 6-digit handling when slash delimiters are unread/faint on worn cards (e.g. `001007` -> `001` / `007`).
+  - Target-area OCR character disambiguation (`O`/`D` -> `0`, `I`/`l`/`|` -> `1`, `B` -> `8`, `S` -> `5`).
+  - Edge-case correction for non-existent civil registry `000` RT numbers.
+
 ## 1.1.0
 
 ### Major Improvements & Enterprise AI Capabilities
