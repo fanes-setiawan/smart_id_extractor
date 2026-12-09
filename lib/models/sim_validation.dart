@@ -18,6 +18,12 @@ class SimValidationOptions extends Equatable {
   /// Defaults to 2.
   final int minKeywordMatches;
 
+  /// Expected SIM category/class to match against the scanned card
+  /// (e.g. "A", "A UMUM", "BI", "B I", "BII", "C", "C1", "C2", "D", "D1").
+  /// When set (and not "NONE"/"TIDAK MEMILIKI"), validation fails if the scanned
+  /// card belongs to a different SIM class or if its class cannot be detected.
+  final String? expectedGolongan;
+
   /// Additional custom keywords specified by the library user.
   final List<String> customKeywords;
 
@@ -25,6 +31,7 @@ class SimValidationOptions extends Equatable {
     this.requireHeader = true,
     this.requireGolongan = false,
     this.requireNomorSim = false,
+    this.expectedGolongan,
     this.minKeywordMatches = 2,
     this.customKeywords = const [],
   });
@@ -34,6 +41,7 @@ class SimValidationOptions extends Equatable {
         requireHeader,
         requireGolongan,
         requireNomorSim,
+        expectedGolongan,
         minKeywordMatches,
         customKeywords,
       ];
@@ -53,8 +61,14 @@ class SimValidationResult extends Equatable {
   /// Whether a valid SIM category / class was detected.
   final bool hasGolongan;
 
-  /// Detected SIM category (e.g. "A", "C", "B I"), if found.
+  /// Detected SIM category (e.g. "A", "C", "BI", "BII", "A UMUM"), if found.
   final String? golongan;
+
+  /// Expected SIM category supplied via [SimValidationOptions.expectedGolongan], if any.
+  final String? expectedGolongan;
+
+  /// Whether [golongan] matches [expectedGolongan] (null when no expectation was set).
+  final bool? isGolonganMatch;
 
   /// Whether a valid SIM Number was detected.
   final bool hasNomorSim;
@@ -80,6 +94,8 @@ class SimValidationResult extends Equatable {
     required this.hasHeader,
     required this.hasGolongan,
     this.golongan,
+    this.expectedGolongan,
+    this.isGolonganMatch,
     required this.hasNomorSim,
     this.nomorSim,
     required this.matchedKeywordsCount,
@@ -95,6 +111,8 @@ class SimValidationResult extends Equatable {
         hasHeader,
         hasGolongan,
         golongan,
+        expectedGolongan,
+        isGolonganMatch,
         hasNomorSim,
         nomorSim,
         matchedKeywordsCount,

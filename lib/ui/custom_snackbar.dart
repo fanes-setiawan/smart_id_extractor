@@ -6,7 +6,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 /// Shows an animated, dismissible custom floating snackbar matching the exact design:
 /// - Dark navy rounded container (`#073359` / `#002B49`)
 /// - Circular amber info icon (`#FD990F`)
-/// - Max 2 lines of text (`PlusJakartaSans`, white, 13.sp)
+/// - Max 3 lines of text (`PlusJakartaSans`, white, 12.5.sp)
 /// - Circular semi-transparent dismiss (X) button on the right
 /// - Clean transparent background without default Material Card shadow/clipping
 /// - Smooth live floating (up & down) animation using internal vertical padding
@@ -151,16 +151,17 @@ class _AnimatedSnackBarContentState extends State<_AnimatedSnackBarContent>
 
               SizedBox(width: 12.w),
 
-              // Message text: Max 2 lines with smooth ellipsis
+              // Message text: Max 3 lines so validation feedback is never truncated
               Expanded(
                 child: Text(
                   widget.message,
-                  maxLines: 2,
+                  maxLines: 3,
+                  softWrap: true,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontFamily: 'PlusJakartaSans',
                     color: Colors.white,
-                    fontSize: 13.sp,
+                    fontSize: 12.5.sp,
                     fontWeight: FontWeight.w500,
                     height: 1.35,
                   ),

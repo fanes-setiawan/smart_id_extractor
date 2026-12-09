@@ -26,6 +26,10 @@ class SmartDocumentStepperHeader extends StatelessWidget {
   /// Callback when user taps a specific step, if interactive switching is enabled.
   final ValueChanged<SmartDocumentType>? onStepTapped;
 
+  /// Whether step 3 (SIM) is included in the stepper.
+  /// When false, the stepper displays 3 steps: 1. KTP, 2. KK, 3. Surat Sehat.
+  final bool includeSimStep;
+
   const SmartDocumentStepperHeader({
     super.key,
     required this.activeType,
@@ -33,6 +37,7 @@ class SmartDocumentStepperHeader extends StatelessWidget {
     this.completedSteps = const {},
     this.badgeText,
     this.onStepTapped,
+    this.includeSimStep = true,
   });
 
   int get _stepNumber {
@@ -98,7 +103,6 @@ class SmartDocumentStepperHeader extends StatelessWidget {
 
           SizedBox(height: 12.h),
 
-          // Row 2: 4 Progress Bars (KTP -> KK -> SIM -> Surat Sehat)
           Row(
             children: [
               Expanded(
@@ -114,13 +118,15 @@ class SmartDocumentStepperHeader extends StatelessWidget {
                   isCurrentOrange: step == 2 && !completedSteps.contains(2),
                 ),
               ),
-              SizedBox(width: 6.w),
-              Expanded(
-                child: _buildProgressBar(
-                  isActiveOrDone: completedSteps.contains(3),
-                  isCurrentOrange: step == 3 && !completedSteps.contains(3),
+              if (includeSimStep) ...[
+                SizedBox(width: 6.w),
+                Expanded(
+                  child: _buildProgressBar(
+                    isActiveOrDone: completedSteps.contains(3),
+                    isCurrentOrange: step == 3 && !completedSteps.contains(3),
+                  ),
                 ),
-              ),
+              ],
               SizedBox(width: 6.w),
               Expanded(
                 child: _buildProgressBar(
@@ -133,7 +139,6 @@ class SmartDocumentStepperHeader extends StatelessWidget {
 
           SizedBox(height: 10.h),
 
-          // Row 3: Step Titles ("1. KTP", "2. KK", "3. SIM", "4. Surat Sehat")
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -155,19 +160,20 @@ class SmartDocumentStepperHeader extends StatelessWidget {
                   isCompleted: completedSteps.contains(2),
                 ),
               ),
-              Expanded(
-                child: _buildStepLabel(
-                  stepNum: 3,
-                  label: '3. SIM',
-                  type: SmartDocumentType.sim,
-                  isCurrent: step == 3,
-                  isCompleted: completedSteps.contains(3),
+              if (includeSimStep)
+                Expanded(
+                  child: _buildStepLabel(
+                    stepNum: 3,
+                    label: '3. SIM',
+                    type: SmartDocumentType.sim,
+                    isCurrent: step == 3,
+                    isCompleted: completedSteps.contains(3),
+                  ),
                 ),
-              ),
               Expanded(
                 child: _buildStepLabel(
-                  stepNum: 4,
-                  label: '4. Surat Sehat',
+                  stepNum: includeSimStep ? 4 : 3,
+                  label: includeSimStep ? '4. Surat Sehat' : '3. Surat Sehat',
                   type: SmartDocumentType.suratSehat,
                   isCurrent: step == 4,
                   isCompleted: completedSteps.contains(4),

@@ -350,6 +350,16 @@ void main() {
 
         // Koreksi RT 000 yang tidak valid di administrasi RI (misal terbaca 000/007)
         expect('000/007'.parseRtRwCandidate(), {'rt': '001', 'rw': '007'});
+
+        // Menolak RW terpotong 0/00/000 pada parseRtRwCandidate agar tidak menghasilkan 000 palsu
+        expect('001/00'.parseRtRwCandidate(), isNull);
+        expect('001/000'.parseRtRwCandidate(), isNull);
+        expect('000/000'.parseRtRwCandidate(), isNull);
+
+        // parseRtRwPartial menyelamatkan RT valid sambil membiarkan RW null
+        expect('001/00'.parseRtRwPartial(), {'rt': '001', 'rw': null});
+        expect('001/007'.parseRtRwPartial(), {'rt': '001', 'rw': '007'});
+        expect('000/000'.parseRtRwPartial(), isNull);
       });
     });
   });

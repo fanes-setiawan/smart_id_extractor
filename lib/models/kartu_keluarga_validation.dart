@@ -26,6 +26,17 @@ class KartuKeluargaValidationOptions extends Equatable {
   /// Additional custom keywords specified by the library user to be validated.
   final List<String> customKeywords;
 
+  /// Expected 16-digit Nomor KK that the scanned KK must match (optional).
+  final String? expectedNomorKk;
+
+  /// Expected 16-digit NIK (from registered profile / scanned KTP) that must
+  /// appear inside the family members list of the scanned KK (optional).
+  final String? expectedNik;
+
+  /// Expected full name (from registered profile / scanned KTP) that must
+  /// appear on the scanned KK (optional).
+  final String? expectedName;
+
   const KartuKeluargaValidationOptions({
     this.requireNomorKk = true,
     this.requireHeader = true,
@@ -33,6 +44,9 @@ class KartuKeluargaValidationOptions extends Equatable {
     this.requireKepalaKeluarga = false,
     this.requireAddress = false,
     this.customKeywords = const [],
+    this.expectedNomorKk,
+    this.expectedNik,
+    this.expectedName,
   });
 
   @override
@@ -43,6 +57,9 @@ class KartuKeluargaValidationOptions extends Equatable {
         requireKepalaKeluarga,
         requireAddress,
         customKeywords,
+        expectedNomorKk,
+        expectedNik,
+        expectedName,
       ];
 }
 
@@ -87,6 +104,15 @@ class KartuKeluargaValidationResult extends Equatable {
   /// Full raw OCR text processed from the document.
   final String? rawText;
 
+  /// True when `expectedNomorKk` is unset or matches the document's Nomor KK.
+  final bool isNomorKkMatch;
+
+  /// True when `expectedNik` is unset or found inside the scanned KK.
+  final bool isNikPresent;
+
+  /// True when `expectedName` is unset or found inside the scanned KK.
+  final bool isNamePresent;
+
   const KartuKeluargaValidationResult({
     required this.isValid,
     this.nomorKk,
@@ -100,6 +126,9 @@ class KartuKeluargaValidationResult extends Equatable {
     required this.missingRequirements,
     this.data,
     this.rawText,
+    this.isNomorKkMatch = true,
+    this.isNikPresent = true,
+    this.isNamePresent = true,
   });
 
   Map<String, dynamic> toMap() {
@@ -114,6 +143,9 @@ class KartuKeluargaValidationResult extends Equatable {
       'matchedKeywordCount': matchedKeywordCount,
       'confidence': confidence,
       'missingRequirements': missingRequirements,
+      'isNomorKkMatch': isNomorKkMatch,
+      'isNikPresent': isNikPresent,
+      'isNamePresent': isNamePresent,
       'data': data?.toMap(),
     };
   }
@@ -132,6 +164,9 @@ class KartuKeluargaValidationResult extends Equatable {
         missingRequirements,
         data,
         rawText,
+        isNomorKkMatch,
+        isNikPresent,
+        isNamePresent,
       ];
 
   @override

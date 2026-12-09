@@ -20,7 +20,7 @@ class SimExtractorHelper {
     'LICENSE',
   ];
 
-  /// Core keywords commonly present in Indonesian SIM cards
+  /// Core keywords commonly present in both classic Polri SIM and bilingual Smart SIM cards
   static const List<String> simKeywords = [
     'SURAT IZIN MENGEMUDI',
     'SURAT IJIN MENGEMUDI',
@@ -31,15 +31,22 @@ class SimExtractorHelper {
     'KEPOLISIAN',
     'PRIA',
     'WANITA',
+    'MALE',
+    'FEMALE',
     'GOL. DARAH',
     'GOL DARAH',
+    'BLOOD',
     'BERLAKU S/D',
     'BERLAKU',
+    'EXPIRES',
     'ALAMAT',
+    'ADDRESS',
     'PEKERJAAN',
+    'OCCUPATION',
     'TEMPAT',
     'TGL. LAHIR',
     'TGL LAHIR',
+    'DATE OF BIRTH',
     'PELAJAR',
     'MAHASISWA',
     'KARYAWAN',
@@ -48,18 +55,198 @@ class SimExtractorHelper {
     'JATENG',
     'JATIM',
     'JAKARTA',
-    'SIM',
+    'METRO JAYA',
+    'SATPAS',
     'POLDA',
     'KAPOLDA',
     'SATLANTAS',
+    'SIM',
   ];
 
-  /// SIM class/category patterns (A, B I, B II, C, C1, C2, D, D1)
-  static final RegExp _simClassPattern = RegExp(
-    r'(?:(?:GOLONGAN|GOL\.?|JENIS|SIM)\s*[:=]?\s*|^|\s)([ABCD])(?:\s*(?:I{1,2}|1|2))?(?:\s|$)',
+  static final RegExp _standaloneClassRegex = RegExp(
+    r'^(?:GOLONGAN|GOL\.?|JENIS(?:\s+SIM)?|CATEGORY|CLASS|SIM)?\s*[:=\-]?\s*(?:SIM\s+)?(A(?:\s+UMUM)?|B\s*(?:II|I|11|2|1)?(?:\s+UMUM)?|C\s*(?:II|I|2|1)?|D\s*(?:I|1)?)\s*$',
     caseSensitive: false,
-    multiLine: true,
   );
+
+  static final RegExp _inlineLabeledClassRegex = RegExp(
+    r'(?:GOLONGAN|GOL\.?|JENIS(?:\s+SIM)?|SURAT\s+I[ZJ]IN\s+MENGEMUDI|DRIVING\s+LICENSE|SIM)\s*[:=\-]?\s*(A(?:\s+UMUM)?|B\s*(?:II|I|11|2|1)?(?:\s+UMUM)?|C\s*(?:II|I|2|1)?|D\s*(?:I|1)?)(?=\s|$)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _simNumberContextClassRegex = RegExp(
+    r'(?:^|\s)(A(?:\s+UMUM)?|B\s*(?:II|I|11|2|1)(?:\s+UMUM)?|C\s*(?:II|I|2|1)?|D\s*(?:I|1)?)(?=\s|$)',
+    caseSensitive: false,
+  );
+
+  static String _preprocessOcrRomanNumerals(String raw) {
+    // Fix common OCR confusion on SIM badges before uppercasing (e.g. "B l" -> "B I", "B ll" -> "B II")
+    return raw
+        .replaceAllMapped(
+          RegExp(r'\b([BCDbcd])\s*([l|!]{1,2})\b'),
+          (m) => '${m.group(1)} ${'I' * m.group(2)!.length}',
+        )
+        .replaceAllMapped(
+          RegExp(r'\b([BCDbcd])([l|!]{1,2})\b'),
+          (m) => '${m.group(1)}${'I' * m.group(2)!.length}',
+        );
+  }
+
+  static bool _isNonClassLine(String upperLine) {
+    if (RegExp(r'^[1-6]\.\s*').hasMatch(upperLine)) return true;
+    return upperLine.contains('DARAH') ||
+        upperLine.contains('BLOOD') ||
+        upperLine.contains('NAMA') ||
+        upperLine.contains('NAME') ||
+        upperLine.contains('ALAMAT') ||
+        upperLine.contains('ADDRESS') ||
+        upperLine.contains('PEKERJAAN') ||
+        upperLine.contains('OCCUPATION') ||
+        upperLine.contains('LAHIR') ||
+        upperLine.contains('BIRTH') ||
+        upperLine.contains('BERLAKU') ||
+        upperLine.contains('EXPIR') ||
+        upperLine.contains('PRIA') ||
+        upperLine.contains('WANITA') ||
+        upperLine.contains('MALE') ||
+        upperLine.contains('FEMALE') ||
+        upperLine.contains('JL.') ||
+        upperLine.contains('JALAN') ||
+        upperLine.contains('BLOK') ||
+        upperLine.contains('RT ') ||
+        upperLine.contains('RW ');
+  }
+
+  /// Normalizes Indonesian SIM class strings into canonical form:
+  /// `A`, `A UMUM`, `BI`, `BI UMUM`, `BII`, `BII UMUM`, `C`, `C1`, `C2`, `D`, `D1`.
+  /// Returns null for empty or non-owning markers (`NONE`, `TIDAK MEMILIKI`).
+  static String? normalizeGolongan(String? raw) {
+    if (raw == null) return null;
+    var s = _preprocessOcrRomanNumerals(raw)
+        .toUpperCase()
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (s.isEmpty ||
+        s == 'NONE' ||
+        s == 'TIDAK MEMILIKI' ||
+        s == 'NULL' ||
+        s == '-') {
+      return null;
+    }
+
+    s = s
+        .replaceFirst(
+          RegExp(r'^(?:SIM|GOLONGAN|GOL\.?|JENIS(?:\s+SIM)?)\s*[:=\-]?\s*'),
+          '',
+        )
+        .replaceAll('.', '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    final bool isUmum = RegExp(r'\bUMUM\b').hasMatch(s);
+    final basePart = s.replaceAll(RegExp(r'\bUMUM\b'), '').trim();
+
+    final m = RegExp(r'^([ABCD])\s*(II|11|I|2|1)?$').firstMatch(basePart);
+    if (m == null) return null;
+
+    final String letter = m.group(1)!;
+    final String? sub = m.group(2);
+
+    if (letter == 'A') {
+      return isUmum ? 'A UMUM' : 'A';
+    } else if (letter == 'B') {
+      if (sub == 'II' || sub == '2' || sub == '11') {
+        return isUmum ? 'BII UMUM' : 'BII';
+      } else if (sub == 'I' || sub == '1') {
+        return isUmum ? 'BI UMUM' : 'BI';
+      } else {
+        return isUmum ? 'B UMUM' : 'B';
+      }
+    } else if (letter == 'C') {
+      if (sub == 'II' || sub == '2' || sub == '11') {
+        return 'C2';
+      } else if (sub == 'I' || sub == '1') {
+        return 'C1';
+      } else {
+        return 'C';
+      }
+    } else {
+      if (sub == 'I' || sub == '1') {
+        return 'D1';
+      } else {
+        return 'D';
+      }
+    }
+  }
+
+  /// Human-friendly display label for SIM categories (e.g. `SIM A`, `SIM BI`, `SIM C1`).
+  static String formatGolonganDisplay(String raw) {
+    final norm = normalizeGolongan(raw) ?? raw.toUpperCase().trim();
+    return 'SIM $norm';
+  }
+
+  static String? _detectGolongan(
+    String rawText,
+    RecognizedText? recognizedText,
+  ) {
+    final List<String> lines;
+    if (recognizedText != null) {
+      final allLines = [
+        for (final block in recognizedText.blocks) ...block.lines,
+      ]..sort((a, b) => a.boundingBox.top.compareTo(b.boundingBox.top));
+      lines = allLines.map((l) => l.text).toList();
+    } else {
+      lines = rawText.split('\n');
+    }
+
+    // Pass 1: Standalone badge lines (most reliable on Polri SIM & Smart SIM)
+    for (int i = 0; i < lines.length; i++) {
+      final prepared = _preprocessOcrRomanNumerals(lines[i]);
+      final upper = prepared.toUpperCase().trim();
+      if (upper.isEmpty || _isNonClassLine(upper)) continue;
+
+      final match = _standaloneClassRegex.firstMatch(upper);
+      if (match != null) {
+        String rawClass = match.group(1)!;
+        if (!rawClass.toUpperCase().contains('UMUM') && i + 1 < lines.length) {
+          final nextUpper = lines[i + 1].toUpperCase().trim();
+          if (nextUpper == 'UMUM') {
+            rawClass = '$rawClass UMUM';
+          }
+        }
+        final norm = normalizeGolongan(rawClass);
+        if (norm != null) return norm;
+      }
+    }
+
+    // Pass 2: Explicitly labeled lines ("SURAT IZIN MENGEMUDI C", "GOL. B I", "SIM A UMUM")
+    for (final line in lines) {
+      final prepared = _preprocessOcrRomanNumerals(line);
+      final upper = prepared.toUpperCase().trim();
+      if (upper.isEmpty || _isNonClassLine(upper)) continue;
+
+      final match = _inlineLabeledClassRegex.firstMatch(upper);
+      if (match != null) {
+        final norm = normalizeGolongan(match.group(1));
+        if (norm != null) return norm;
+      }
+    }
+
+    // Pass 3: Class token sharing the line with SIM number ("B I 1234-5678-000123")
+    for (final line in lines) {
+      final prepared = _preprocessOcrRomanNumerals(line);
+      final upper = prepared.toUpperCase().trim();
+      if (upper.isEmpty || _isNonClassLine(upper)) continue;
+      if (RegExp(r'\d{12,16}|\d{4}[-\s]\d{4}[-\s]\d{4}').hasMatch(upper)) {
+        final match = _simNumberContextClassRegex.firstMatch(upper);
+        if (match != null) {
+          final norm = normalizeGolongan(match.group(1));
+          if (norm != null) return norm;
+        }
+      }
+    }
+
+    return null;
+  }
 
   /// Validates whether [rawText] represents a valid SIM.
   static SimValidationResult validateFromText(
@@ -77,12 +264,11 @@ class SimExtractorHelper {
         break;
       }
     }
-    // Fuzzy fallback jika tulisan merah SURAT IZIN MENGEMUDI agak pudar
     if (!hasHeader) {
       hasHeader = cleanText.contains('MENGEMUDI') ||
           cleanText.contains('DRIVING') ||
           cleanText.contains('LICENSE') ||
-          (cleanText.contains('INDONESIA') && !cleanText.contains('REPUBLIK INDONESIA'));
+          cleanText.contains('KORLANTAS');
     }
 
     // 2. Keyword matching
@@ -99,73 +285,46 @@ class SimExtractorHelper {
       }
     }
 
-    // 3. Detect SIM Class / Golongan (A, B, C, D)
-    String? detectedGolongan;
-    bool hasGolongan = false;
-    // Check header lines first (often "SURAT IZIN MENGEMUDI A" or "C")
-    if (recognizedText != null) {
-      for (final block in recognizedText.blocks) {
-        for (final line in block.lines) {
-          final t = line.text.toUpperCase();
-          if (t.contains('SURAT IZIN MENGEMUDI') || t.contains('SIM')) {
-            final m = _simClassPattern.firstMatch(t);
-            if (m != null) {
-              detectedGolongan = m.group(0)?.replaceAll('SIM', '').trim();
-              if (detectedGolongan != null && detectedGolongan.isNotEmpty) {
-                hasGolongan = true;
-                break;
-              }
-            }
-          }
-        }
-        if (hasGolongan) break;
-      }
-    }
+    // 3. Detect SIM Class / Golongan
+    final String? detectedGolongan = _detectGolongan(rawText, recognizedText);
+    final bool hasGolongan = detectedGolongan != null;
 
-    if (!hasGolongan) {
-      final m = _simClassPattern.firstMatch(cleanText);
-      if (m != null) {
-        detectedGolongan = m.group(0)?.replaceAll('SIM', '').trim();
-        hasGolongan = detectedGolongan != null && detectedGolongan.isNotEmpty;
-      }
-    }
-
-    // 4. Detect Nomor SIM (typically 12 - 14 digits)
+    // 4. Detect Nomor SIM (12-14 digits classic OR 16 digits NIK-SIM)
     String? detectedNomorSim;
     bool hasNomorSim = false;
-    final RegExp numPattern = RegExp(r'\b\d{4}[-\s]?\d{4}[-\s]?\d{4,6}\b');
+    final RegExp numPattern = RegExp(
+      r'\b(?:\d{4}[-\s]?\d{4}[-\s]?\d{4}[-\s]?\d{4}|\d{4}[-\s]?\d{4}[-\s]?\d{4,6}|\d{16}|\d{12,14})\b',
+    );
     final numMatch = numPattern.firstMatch(rawText);
     if (numMatch != null) {
       detectedNomorSim = numMatch.group(0)?.replaceAll(RegExp(r'[-\s]'), '');
       hasNomorSim = true;
-    } else {
-      // Line containing NO. SIM / NO SIM
-      if (recognizedText != null) {
-        for (final block in recognizedText.blocks) {
-          for (final line in block.lines) {
-            final t = line.text.toUpperCase();
-            if (t.contains('NO.') || t.contains('NOMOR') || t.contains('NO ')) {
-              final digits = line.text.filterNumbersOnly();
-              if (digits.length >= 10 && digits.length <= 16) {
-                detectedNomorSim = digits;
-                hasNomorSim = true;
-                break;
-              }
+    } else if (recognizedText != null) {
+      for (final block in recognizedText.blocks) {
+        for (final line in block.lines) {
+          final t = line.text.toUpperCase();
+          if (t.contains('NO.') || t.contains('NOMOR') || t.contains('NO ')) {
+            final digits = line.text.filterNumbersOnly();
+            if (digits.length >= 10 && digits.length <= 16) {
+              detectedNomorSim = digits;
+              hasNomorSim = true;
+              break;
             }
           }
-          if (hasNomorSim) break;
         }
+        if (hasNomorSim) break;
       }
     }
 
-    // 5. Evaluate against requirements
+    // 5. Negative document discrimination
     final List<String> missingRequirements = [];
 
-    // Negative indicators checked first so failureReason accurately reports wrong document types
     final bool isLikelyKtp = cleanText.contains('KARTU TANDA PENDUDUK') ||
         (cleanText.contains('NIK') &&
             cleanText.contains('PROVINSI') &&
-            !cleanText.contains('MENGEMUDI'));
+            !cleanText.contains('MENGEMUDI') &&
+            !cleanText.contains('DRIVING') &&
+            !cleanText.contains('POLRI'));
     final bool isLikelyKk = cleanText.contains('KARTU KELUARGA');
 
     if (isLikelyKtp) {
@@ -177,7 +336,6 @@ class SimExtractorHelper {
           .add('Dokumen terdeteksi sebagai Kartu Keluarga (KK), bukan SIM.');
     }
 
-    // Fallback: Jika memiliki Nomor SIM berformat resmi (xxxx-xxxx-xxxxxx) atau ada kata kunci khas SIM dan bukan KTP/KK
     if (!hasHeader && hasNomorSim && !isLikelyKtp && !isLikelyKk) {
       hasHeader = true;
     }
@@ -186,25 +344,42 @@ class SimExtractorHelper {
       missingRequirements.add('Foto yang Anda unggah bukan dokumen SIM');
     }
 
-    if (options.requireGolongan && !hasGolongan) {
+    final String? normalizedExpected =
+        normalizeGolongan(options.expectedGolongan);
+    bool? isGolonganMatch;
+
+    if (normalizedExpected != null) {
+      if (!hasGolongan) {
+        isGolonganMatch = false;
+        missingRequirements.add(
+          'Golongan SIM tidak terdeteksi. Pastikan kartu yang difoto adalah ${formatGolonganDisplay(normalizedExpected)}.',
+        );
+      } else {
+        isGolonganMatch = detectedGolongan == normalizedExpected;
+        if (!isGolonganMatch) {
+          missingRequirements.add(
+            'Golongan SIM tidak sesuai: terdaftar ${formatGolonganDisplay(normalizedExpected)}, terbaca ${formatGolonganDisplay(detectedGolongan)}.',
+          );
+        }
+      }
+    } else if (options.requireGolongan && !hasGolongan) {
       missingRequirements
           .add('Golongan SIM (A/B/C/D) tidak terdeteksi jelas pada kartu SIM.');
     }
 
     if (options.requireNomorSim && !hasNomorSim) {
       missingRequirements.add(
-          'Nomor SIM tidak terdeteksi. Pastikan fisik kartu SIM terbaca tajam tanpa blur.');
+          'Nomor SIM tidak terdeteksi. Pastikan kartu SIM terbaca tajam tanpa blur.');
     }
 
     if (matchedKeywords.length < options.minKeywordMatches) {
       missingRequirements.add(
-        'Foto yang Anda unggah bukan dokumen SIM yang valid. Pastikan fisik kartu SIM asli dan tidak terkena pantulan cahaya.',
+        'Foto bukan dokumen SIM yang valid. Pastikan SIM asli & tidak silau.',
       );
     }
 
     final bool isValid = missingRequirements.isEmpty;
 
-    // Confidence scoring
     double score = 0.0;
     if (hasHeader) score += 0.40;
     if (hasGolongan) score += 0.20;
@@ -220,6 +395,8 @@ class SimExtractorHelper {
       hasHeader: hasHeader,
       hasGolongan: hasGolongan,
       golongan: detectedGolongan,
+      expectedGolongan: normalizedExpected,
+      isGolonganMatch: isGolonganMatch,
       hasNomorSim: hasNomorSim,
       nomorSim: detectedNomorSim,
       matchedKeywordsCount: matchedKeywords.length,

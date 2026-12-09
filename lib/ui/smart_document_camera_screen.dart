@@ -1,9 +1,9 @@
-import 'custom_snackbar.dart';
 // ignore_for_file: deprecated_member_use
 
 import 'dart:io';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
@@ -11,8 +11,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:smart_id_extractor/ktp_extractor.dart';
 import 'package:smart_id_extractor/utils/document_cropper.dart';
+import 'package:smart_id_extractor/utils/camera_lifecycle_coordinator.dart';
+import 'package:smart_id_extractor/utils/utils.dart';
 import 'package:smart_id_extractor/utils/kk_extractor_helper.dart';
-import 'package:smart_id_extractor/utils/sim_extractor_helper.dart';
 import 'package:smart_id_extractor/utils/surat_sehat_extractor_helper.dart';
 
 /// Comprehensive multi-document camera verification screen.
@@ -64,6 +65,9 @@ class SmartDocumentCameraScreen extends StatefulWidget {
   /// Custom guidelines bullet tips.
   final List<String>? guidanceTips;
 
+  /// Custom KTP validation options (used only if [documentType] is [SmartDocumentType.ktp]).
+  final KtpValidationOptions ktpOptions;
+
   /// Custom Kartu Keluarga validation options (used only if [documentType] is [SmartDocumentType.kartuKeluarga]).
   final KartuKeluargaValidationOptions kkOptions;
 
@@ -91,6 +95,16 @@ class SmartDocumentCameraScreen extends StatefulWidget {
   /// Whether to show the back chevron button in the top bar. Defaults to true.
   final bool showBackButton;
 
+  /// Whether step 3 (SIM) is included in the stepper header. Defaults to true.
+  final bool includeSimStep;
+
+  /// Optional callback invoked when user taps the help link after repeated
+  /// OCR validation failures (e.g. showing PIC/HR contact for damaged docs).
+  final VoidCallback? onValidationHelp;
+
+  /// Custom label for [onValidationHelp] link.
+  final String? validationHelpLabel;
+
   const SmartDocumentCameraScreen({
     super.key,
     required this.documentType,
@@ -105,6 +119,7 @@ class SmartDocumentCameraScreen extends StatefulWidget {
     this.onSubmit,
     this.guidanceTitle,
     this.guidanceTips,
+    this.ktpOptions = const KtpValidationOptions(),
     this.kkOptions = const KartuKeluargaValidationOptions(),
     this.suratSehatOptions = const SuratSehatValidationOptions(),
     this.simOptions = const SimValidationOptions(),
@@ -114,6 +129,9 @@ class SmartDocumentCameraScreen extends StatefulWidget {
     this.skipButtonLabel,
     this.onSkip,
     this.showBackButton = true,
+    this.includeSimStep = true,
+    this.onValidationHelp,
+    this.validationHelpLabel,
   });
 
   @override
@@ -139,6 +157,7 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
   File? _capturedImageFile;
   SmartDocumentResult? _latestResult;
   bool _isGuidanceExpanded = false;
+  int _consecutiveValidationFailures = 0;
 
   late AnimationController _laserAnimationController;
   late Animation<double> _laserAnimation;
@@ -266,39 +285,48 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
   Future<void> _startCameraController(int cameraIndex) async {
     final oldController = _controller;
     _controller = null;
-    if (oldController != null) {
-      await oldController.dispose();
+    if (mounted) {
+      setState(() {});
     }
+    await CameraLifecycleCoordinator.release(oldController);
 
     _cameraIndex = cameraIndex;
     final description = _cameras[cameraIndex];
 
-    final controller = CameraController(
-      description,
-      ResolutionPreset.high,
-      enableAudio: false,
-      imageFormatGroup: ImageFormatGroup.jpeg,
-    );
-
     try {
-      await controller.initialize();
-      if (_isDisposed) {
-        await controller.dispose();
-        return;
-      }
+      final controller = await CameraLifecycleCoordinator.openWithFallback(
+        description: description,
+        presets: const [
+          ResolutionPreset.veryHigh,
+          ResolutionPreset.high,
+          ResolutionPreset.medium,
+        ],
+        enableAudio: false,
+        imageFormatGroup: ImageFormatGroup.jpeg,
+        isAborted: () => !mounted || _isDisposed,
+      );
+
       try {
         await controller.setFlashMode(_flashMode);
       } catch (_) {}
+      try {
+        await controller.setFocusMode(FocusMode.auto);
+        await controller.setFocusPoint(const Offset(0.5, 0.5));
+      } catch (_) {}
 
-      if (mounted) {
+      if (mounted && !_isDisposed) {
         setState(() {
           _controller = controller;
           _cameraInitFailed = false;
           _cameraInitRetryCount = 0;
         });
+      } else {
+        await CameraLifecycleCoordinator.release(controller);
       }
     } catch (e) {
-      _handleCameraInitFailure();
+      if (mounted && !_isDisposed) {
+        _handleCameraInitFailure();
+      }
     }
   }
 
@@ -324,16 +352,22 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_controller == null || !_controller!.value.isInitialized) return;
+    if (_isDisposed) return;
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused) {
-      _controller?.dispose();
+      final ctrl = _controller;
       _controller = null;
+      if (mounted) {
+        setState(() {});
+      }
+      CameraLifecycleCoordinator.release(ctrl);
     } else if (state == AppLifecycleState.resumed) {
-      if (_cameraIndex >= 0 && _cameraIndex < _cameras.length) {
-        _startCameraController(_cameraIndex);
-      } else {
-        _initCamera();
+      if (_controller == null && !_isInitializingCamera) {
+        if (_cameraIndex >= 0 && _cameraIndex < _cameras.length) {
+          _startCameraController(_cameraIndex);
+        } else {
+          _initCamera();
+        }
       }
     }
   }
@@ -343,13 +377,23 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
     _isDisposed = true;
     WidgetsBinding.instance.removeObserver(this);
     _laserAnimationController.dispose();
-    _controller?.dispose();
+    final ctrl = _controller;
+    _controller = null;
+    CameraLifecycleCoordinator.release(ctrl);
     super.dispose();
   }
 
   // ---------------------------------------------------------------------------
   // Document Processing & Distinct OCR Validation
   // ---------------------------------------------------------------------------
+
+  Size _viewfinderSize() {
+    final double cardWidth = 350.w;
+    final double cardHeight = widget.documentType == SmartDocumentType.suratSehat
+        ? (cardWidth / 1.15).clamp(260.0, 300.0).h
+        : (cardWidth / widget.documentType.aspectRatio);
+    return Size(cardWidth, cardHeight);
+  }
 
   Future<void> _captureFromCamera() async {
     if (_controller == null ||
@@ -364,7 +408,17 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
       });
 
       final XFile xFile = await _controller!.takePicture();
-      final File imageFile = File(xFile.path);
+      HapticFeedback.mediumImpact();
+      final File rawFile = File(xFile.path);
+
+      final Size vfSize = _viewfinderSize();
+      final File? viewportCrop = await cropCameraViewport(
+        imageFile: rawFile,
+        screenSize: vfSize,
+        viewportRect: Rect.fromLTWH(0, 0, vfSize.width, vfSize.height),
+        bleedFraction: 0.02,
+      );
+      final File imageFile = viewportCrop ?? rawFile;
 
       if (mounted) {
         setState(() {
@@ -434,20 +488,20 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
       setState(() {
         _isProcessing = false;
         _latestResult = result;
+        if (result.isValid) {
+          _consecutiveValidationFailures = 0;
+        } else {
+          _consecutiveValidationFailures++;
+        }
         // Update viewfinder image to the cropped document so user sees the clean crop preview
         _capturedImageFile = result.imageFile;
       });
 
-      // If submit button is hidden, immediately return result to caller
+      // If submit button is hidden, immediately return result to caller.
+      // When submit button is shown, _buildValidationErrorBanner displays the error
+      // cleanly above the button so a floating SnackBar will not cover it.
       if (!widget.showSubmitButton) {
         _returnResult(result);
-      } else if (!result.isValid) {
-        // Show validation snackbar
-        showCustomSnackBar(
-          context,
-          result.errorMessage ?? 'Foto yang Anda unggah tidak valid.',
-          customIcon: widget.snackBarIcon,
-        );
       }
     } catch (e) {
       if (mounted) {
@@ -458,6 +512,34 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
     }
   }
 
+  String? _validateKtpConstraints(KtpModel model) {
+    if (model.nik == null) {
+      return 'Foto bukan dokumen e-KTP valid. Pastikan e-KTP di dalam bingkai & NIK jelas.';
+    }
+    if (model.nik!.length != 16) {
+      return 'Format NIK e-KTP tidak valid (harus 16 digit).';
+    }
+
+    final expectedNik = normalizeDigits16(widget.ktpOptions.expectedNik);
+    if (expectedNik != null && model.nik != expectedNik) {
+      return 'NIK e-KTP (${model.nik}) tidak sesuai dengan NIK saat registrasi.';
+    }
+
+    final expectedName = widget.ktpOptions.expectedName?.trim();
+    if (expectedName != null && expectedName.isNotEmpty) {
+      final hasMatchedName = matchesNameInDocument(
+        expectedName,
+        model.rawText ?? '',
+        additionalCandidates: [model.name],
+        allowAbbreviationAndTitles: expectedNik != null && model.nik == expectedNik,
+      );
+      if (!hasMatchedName) {
+        return 'Nama pada e-KTP tidak sesuai dengan nama pendaftaran Anda.';
+      }
+    }
+    return null;
+  }
+
   Future<SmartDocumentResult> _processKtp(File imageFile) async {
     // 1. Crop KTP bounding box if found
     final File? croppedFile = await KtpExtractor.cropImageForKtp(imageFile);
@@ -465,24 +547,29 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
 
     // 2. Extract KTP Model
     var ktpModel = await KtpExtractor.extractKtp(finalImage);
+    String? errorMessage = _validateKtpConstraints(ktpModel);
 
-    // Fallback if crop lost NIK
-    if (ktpModel.nik == null && croppedFile != null) {
+    // Fallback to original image if cropped image failed validation (e.g. clipped NIK/Name edge)
+    if (errorMessage != null && croppedFile != null) {
       final fallback = await KtpExtractor.extractKtp(imageFile);
-      if (fallback.nik != null) {
+      final merged = KtpExtractor.pickBestAndMerge([fallback, ktpModel]);
+      final mergedError = _validateKtpConstraints(merged);
+      if (mergedError == null) {
+        ktpModel = merged;
+        errorMessage = null;
+      } else if (_validateKtpConstraints(fallback) == null) {
         ktpModel = fallback;
+        errorMessage = null;
+      } else if (ktpModel.nik == null && fallback.nik != null) {
+        ktpModel = fallback;
+        errorMessage = _validateKtpConstraints(fallback);
       }
     }
 
     // 3. Extract Pasfoto
     final File? photoFile = await KtpExtractor.cropKtpPhotoFile(finalImage);
 
-    final bool isValid = ktpModel.nik != null && ktpModel.nik!.length == 16;
-    final String? errorMessage = isValid
-        ? null
-        : (ktpModel.nik == null
-            ? 'Foto yang Anda unggah bukan dokumen e-KTP yang valid. Pastikan fisik e-KTP berada di dalam bingkai dan NIK terbaca jelas.'
-            : 'Format NIK e-KTP tidak valid (harus 16 digit).');
+    final bool isValid = errorMessage == null;
 
     return SmartDocumentResult(
       documentType: SmartDocumentType.ktp,
@@ -535,7 +622,7 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
           ? null
           : (validation.missingRequirements.isNotEmpty
               ? validation.missingRequirements.first
-              : 'Foto yang Anda unggah bukan dokumen SIM. Pastikan fisik kartu SIM asli berada di dalam bingkai.');
+              : 'Foto bukan dokumen SIM. Pastikan kartu SIM asli berada di dalam bingkai.');
 
       return SmartDocumentResult(
         documentType: SmartDocumentType.sim,
@@ -550,20 +637,40 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
     }
   }
 
+  int _kkValidationRank(KartuKeluargaValidationResult r) {
+    if (r.isValid) return 1000;
+    int score = 0;
+    if (r.hasHeader) score += 100;
+    if (r.hasNomorKk) score += 100;
+    if (r.hasNomorKk && !r.isNomorKkMatch) score += 80;
+    if (r.isNikPresent) score += 60;
+    if (r.isNamePresent) score += 40;
+    score += r.matchedKeywordCount * 5;
+    return score;
+  }
+
+  KartuKeluargaValidationResult _pickBetterKkValidation(
+    KartuKeluargaValidationResult a,
+    KartuKeluargaValidationResult b,
+  ) {
+    return _kkValidationRank(b) > _kkValidationRank(a) ? b : a;
+  }
+
   Future<SmartDocumentResult> _processKartuKeluarga(File imageFile) async {
+    final List<File> tempFilesToCleanup = [];
     // Crop & deskew Kartu Keluarga jika terdeteksi agar rapi dan teks terbaca jelas
     final File? croppedFile = await DocumentCropper.cropDocument(
       imageFile,
       SmartDocumentType.kartuKeluarga,
     );
-    final File finalImage = croppedFile ?? imageFile;
+    File finalImage = croppedFile ?? imageFile;
 
     final textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
     try {
       final inputImage = InputImage.fromFile(finalImage);
       final RecognizedText recognizedText =
           await textRecognizer.processImage(inputImage);
-      final String rawText = recognizedText.text;
+      String rawText = recognizedText.text;
 
       var validation = KkExtractorHelper.validateFromText(
         rawText,
@@ -571,7 +678,7 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
         recognizedText: recognizedText,
       );
 
-      // Dual-pass fallback ke original jika crop terlalu ketat
+      // Pass 2: Dual-pass fallback ke original jika crop terlalu ketat
       if (!validation.isValid && croppedFile != null) {
         final origInput = InputImage.fromFile(imageFile);
         final origRecognized = await textRecognizer.processImage(origInput);
@@ -580,16 +687,141 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
           options: widget.kkOptions,
           recognizedText: origRecognized,
         );
-        if (origValidation.isValid) {
-          validation = origValidation;
+        final picked = _pickBetterKkValidation(validation, origValidation);
+        if (!identical(picked, validation)) {
+          validation = picked;
+          rawText = origRecognized.text;
         }
       }
+
+      // Pass 3: Enhanced grayscale/high-contrast OCR retry for faint/small KK table text
+      if (!validation.isValid) {
+        final File? enhancedOcrFile =
+            await DocumentCropper.createEnhancedOcrCopy(finalImage);
+        if (enhancedOcrFile != null) {
+          tempFilesToCleanup.add(enhancedOcrFile);
+          final enhInput = InputImage.fromFile(enhancedOcrFile);
+          final enhRecognized = await textRecognizer.processImage(enhInput);
+          final enhValidation = KkExtractorHelper.validateFromText(
+            enhRecognized.text,
+            options: widget.kkOptions,
+            recognizedText: enhRecognized,
+          );
+          final picked = _pickBetterKkValidation(validation, enhValidation);
+          if (!identical(picked, validation)) {
+            validation = picked;
+            rawText = enhRecognized.text;
+          }
+        }
+      }
+
+      // Pass 3b: Zoomed table-band OCR (Nama Lengkap + NIK column upscaled slices)
+      // Specifically rescues tiny 5-9px NIK digits inside dense A4 KK tables.
+      if (!validation.isValid &&
+          validation.hasHeader &&
+          validation.hasNomorKk &&
+          validation.isNomorKkMatch) {
+        final List<File> bandFiles =
+            await DocumentCropper.createZoomedKkTableBands(finalImage);
+        tempFilesToCleanup.addAll(bandFiles);
+        final StringBuffer mergedTextBuf = StringBuffer(rawText);
+        for (final bandFile in bandFiles) {
+          final bandRecognized =
+              await textRecognizer.processImage(InputImage.fromFile(bandFile));
+          if (bandRecognized.text.trim().isNotEmpty) {
+            mergedTextBuf.write('\n');
+            mergedTextBuf.write(bandRecognized.text);
+          }
+          final bandValidation = KkExtractorHelper.validateFromText(
+            mergedTextBuf.toString(),
+            options: widget.kkOptions,
+            recognizedText: recognizedText,
+          );
+          final picked = _pickBetterKkValidation(validation, bandValidation);
+          if (!identical(picked, validation)) {
+            validation = picked;
+            rawText = mergedTextBuf.toString();
+          }
+          if (validation.isValid) break;
+        }
+      }
+
+      // Pass 4: Orientation rescue (90 / 270 deg) for portrait or sideways KK gallery images
+      if (!validation.isValid &&
+          (!validation.hasHeader ||
+              !validation.hasNomorKk ||
+              !validation.isNikPresent)) {
+        for (final angle in const [90, 270]) {
+          final File? rotatedFile =
+              await DocumentCropper.createRotatedCopy(imageFile, angle);
+          if (rotatedFile == null) continue;
+          tempFilesToCleanup.add(rotatedFile);
+
+          final File? rotatedCrop = await DocumentCropper.cropDocument(
+            rotatedFile,
+            SmartDocumentType.kartuKeluarga,
+          );
+          final File candidateImage = rotatedCrop ?? rotatedFile;
+          final rotInput = InputImage.fromFile(candidateImage);
+          final rotRecognized = await textRecognizer.processImage(rotInput);
+          var rotValidation = KkExtractorHelper.validateFromText(
+            rotRecognized.text,
+            options: widget.kkOptions,
+            recognizedText: rotRecognized,
+          );
+          String rotRawText = rotRecognized.text;
+
+          if (!rotValidation.isValid) {
+            final File? rotEnhFile =
+                await DocumentCropper.createEnhancedOcrCopy(candidateImage);
+            if (rotEnhFile != null) {
+              tempFilesToCleanup.add(rotEnhFile);
+              final rotEnhRecognized = await textRecognizer
+                  .processImage(InputImage.fromFile(rotEnhFile));
+              final rotEnhValidation = KkExtractorHelper.validateFromText(
+                rotEnhRecognized.text,
+                options: widget.kkOptions,
+                recognizedText: rotEnhRecognized,
+              );
+              final betterRot =
+                  _pickBetterKkValidation(rotValidation, rotEnhValidation);
+              if (!identical(betterRot, rotValidation)) {
+                rotValidation = betterRot;
+                rotRawText = rotEnhRecognized.text;
+              }
+            }
+          }
+
+          if (rotValidation.isValid) {
+            validation = rotValidation;
+            rawText = rotRawText;
+            finalImage = candidateImage;
+            tempFilesToCleanup.remove(candidateImage);
+            break;
+          } else {
+            final picked = _pickBetterKkValidation(validation, rotValidation);
+            if (!identical(picked, validation)) {
+              validation = picked;
+              rawText = rotRawText;
+            }
+          }
+        }
+      }
+
+      debugPrint(
+        '[KK_OCR] expectedKk=${widget.kkOptions.expectedNomorKk} '
+        'expectedNik=${widget.kkOptions.expectedNik} '
+        'expectedName=${widget.kkOptions.expectedName} -> '
+        'detectedKk=${validation.nomorKk} valid=${validation.isValid} '
+        'kkMatch=${validation.isNomorKkMatch} nikFound=${validation.isNikPresent} '
+        'nameFound=${validation.isNamePresent}',
+      );
 
       final String? errorMsg = validation.isValid
           ? null
           : (validation.missingRequirements.isNotEmpty
               ? validation.missingRequirements.first
-              : 'Foto yang Anda unggah bukan dokumen Kartu Keluarga (KK). Pastikan seluruh lembar fisik KK asli berada di dalam bingkai.');
+              : 'Foto bukan dokumen KK. Pastikan seluruh lembar KK asli berada di bingkai.');
 
       return SmartDocumentResult(
         documentType: SmartDocumentType.kartuKeluarga,
@@ -602,6 +834,13 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
       );
     } finally {
       textRecognizer.close();
+      for (final tmp in tempFilesToCleanup) {
+        try {
+          if (await tmp.exists()) {
+            await tmp.delete();
+          }
+        } catch (_) {}
+      }
     }
   }
 
@@ -698,6 +937,7 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
                         currentStep: widget.currentStep,
                         completedSteps: widget.completedSteps,
                         onStepTapped: widget.onStepTapped,
+                        includeSimStep: widget.includeSimStep,
                       ),
 
                     // Scrollable middle section: Viewfinder & Panduan
@@ -740,6 +980,16 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           _buildShutterRow(),
+                          if (widget.showSubmitButton &&
+                              _capturedImageFile != null &&
+                              _latestResult != null &&
+                              !_latestResult!.isValid &&
+                              (_latestResult!.errorMessage ?? '')
+                                  .isNotEmpty) ...[
+                            SizedBox(height: 8.h),
+                            _buildValidationErrorBanner(
+                                _latestResult!.errorMessage!),
+                          ],
                           // Tombol kirim hanya muncul jika dokumen sudah diambil/dipilih
                           if (widget.showSubmitButton &&
                               _capturedImageFile != null) ...[
@@ -873,7 +1123,7 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
                     if (_capturedImageFile != null)
                       Image.file(
                         _capturedImageFile!,
-                        fit: BoxFit.cover,
+                        fit: BoxFit.contain,
                       )
                     else if (isCameraActive)
                       GestureDetector(
@@ -1411,6 +1661,83 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
           // Right Spacer to balance Gallery button width
           SizedBox(width: 60.w),
         ],
+      ),
+    );
+  }
+
+  Widget _buildValidationErrorBanner(String message) {
+    final bool showRepeatedHelp = _consecutiveValidationFailures >= 3;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: 20.w),
+      child: Container(
+        width: double.infinity,
+        padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 8.h),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFEF2F2),
+          borderRadius: BorderRadius.circular(10.r),
+          border: Border.all(color: const Color(0xFFFECACA)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.error_outline_rounded,
+                  color: const Color(0xFFDC2626),
+                  size: 16.sp,
+                ),
+                SizedBox(width: 8.w),
+                Expanded(
+                  child: Text(
+                    message,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 11.5.sp,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF991B1B),
+                      height: 1.3,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (showRepeatedHelp) ...[
+              SizedBox(height: 6.h),
+              Text(
+                'Tips: Gunakan pencahayaan terang tanpa pantulan flash atau pilih foto yang lebih jelas dari Galeri.',
+                style: TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 10.5.sp,
+                  fontWeight: FontWeight.w500,
+                  color: const Color(0xFF7F1D1D),
+                  height: 1.3,
+                ),
+              ),
+              if (widget.onValidationHelp != null) ...[
+                SizedBox(height: 4.h),
+                GestureDetector(
+                  onTap: widget.onValidationHelp,
+                  child: Text(
+                    widget.validationHelpLabel ??
+                        'Dokumen rusak/pudar? Lihat bantuan HR/PIC →',
+                    style: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 11.sp,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF0B3866),
+                      decoration: TextDecoration.underline,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ],
+        ),
       ),
     );
   }

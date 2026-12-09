@@ -1,6 +1,7 @@
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import '../models/kartu_keluarga_model.dart';
 import '../models/kartu_keluarga_validation.dart';
+import 'document_identity_matcher.dart';
 import 'ext.dart';
 
 /// Helper utility for validating and extracting data from Indonesian Kartu Keluarga (KK).
@@ -67,12 +68,37 @@ class KkExtractorHelper {
     }
 
     // 2. Nomor KK Detection
-    final String? nomorKk = _findNomorKk(rawText, recognizedText);
+    final String? expectedKk = normalizeDigits16(options.expectedNomorKk);
+    final String? expectedNik = normalizeDigits16(options.expectedNik);
+    String? nomorKk = _findNomorKk(rawText, recognizedText);
+
+    // If labeled header lookup missed Nomor KK (or accidentally grabbed another
+    // 16-digit token) check whether expectedKk itself exists in document text
+    // outside a non-header conflict.
+    if (nomorKk == null &&
+        expectedKk != null &&
+        containsExactDigits16InDocument(
+          expectedKk,
+          rawText,
+          excludedDigits: expectedNik,
+          normalizeOcrLookalikes: true,
+        )) {
+      nomorKk = expectedKk;
+    }
+
     final bool hasNomorKk = nomorKk != null && nomorKk.length == 16;
 
     if (options.requireNomorKk && !hasNomorKk) {
       missingRequirements.add(
-          "Nomor Kartu Keluarga (16 digit) tidak terdeteksi. Pastikan fisik KK asli dan tidak blur.");
+          "Nomor Kartu Keluarga (16 digit) tidak terdeteksi. Pastikan KK asli & jelas.");
+    }
+
+    bool isNomorKkMatch = true;
+    if (expectedKk != null && hasNomorKk && nomorKk != expectedKk) {
+      isNomorKkMatch = false;
+      missingRequirements.add(
+        "Nomor KK ($nomorKk) tidak sesuai dengan No. KK yang Anda daftarkan.",
+      );
     }
 
     // 3. Kepala Keluarga Detection
@@ -127,7 +153,7 @@ class KkExtractorHelper {
 
     if (matchedKeywords.length < options.minKeywordMatches) {
       missingRequirements.add(
-        'Foto yang Anda unggah bukan dokumen Kartu Keluarga (KK) yang valid. Silakan gunakan dokumen fisik asli.',
+        'Foto bukan Kartu Keluarga (KK) yang valid. Gunakan dokumen fisik asli.',
       );
     }
 
@@ -140,7 +166,75 @@ class KkExtractorHelper {
       }
     }
 
-    // 7. Calculate Confidence Score
+    // 7. Extract Model Data
+    final KartuKeluargaModel data =
+        _extractModel(rawText, recognizedText, nomorKk);
+
+    // 8. Cross-check NIK & Name against KTP / Registered Account Data
+    final expectedNameTrimmed = options.expectedName?.trim();
+    final List<String?> nameCandidates = [
+      data.namaKepalaKeluarga,
+      ...data.anggotaKeluarga.map((a) => a.nama),
+    ];
+
+    bool isNikPresent = true;
+    if (expectedNik != null) {
+      isNikPresent = containsExactDigits16InDocument(
+        expectedNik,
+        rawText,
+        excludedDigits: nomorKk,
+        additionalCandidates: data.anggotaKeluarga.map((a) => a.nik),
+        normalizeOcrLookalikes: true,
+      );
+
+      // If exact/lookalike NIK missed on a compressed KK table cell, allow a single
+      // blurred digit in prefix [0..14] ONLY when both Nomor KK and strict Name match.
+      if (!isNikPresent &&
+          isNomorKkMatch &&
+          expectedNameTrimmed != null &&
+          expectedNameTrimmed.isNotEmpty) {
+        final bool strictNameMatched = matchesNameInDocument(
+          expectedNameTrimmed,
+          rawText,
+          additionalCandidates: nameCandidates,
+          allowAbbreviationAndTitles: false,
+        );
+        if (strictNameMatched) {
+          isNikPresent = containsExactDigits16InDocument(
+            expectedNik,
+            rawText,
+            excludedDigits: nomorKk,
+            additionalCandidates: data.anggotaKeluarga.map((a) => a.nik),
+            normalizeOcrLookalikes: true,
+            allowSingleDigitBlurInPrefix: true,
+          );
+        }
+      }
+
+      if (!isNikPresent) {
+        missingRequirements.add(
+          "NIK KTP Anda tidak ditemukan di dokumen KK. Pastikan KK asli & sesuai.",
+        );
+      }
+    }
+
+    bool isNamePresent = true;
+    if (expectedNameTrimmed != null && expectedNameTrimmed.isNotEmpty) {
+      final bool allowNameVariations = expectedNik != null && isNikPresent;
+      isNamePresent = matchesNameInDocument(
+        expectedNameTrimmed,
+        rawText,
+        additionalCandidates: nameCandidates,
+        allowAbbreviationAndTitles: allowNameVariations,
+      );
+      if (!isNamePresent) {
+        missingRequirements.add(
+          "Nama sesuai KTP tidak ditemukan pada dokumen KK. Pastikan KK asli & jelas.",
+        );
+      }
+    }
+
+    // 9. Calculate Confidence Score
     double confidence = 0.0;
     if (hasHeader) confidence += 0.30;
     if (hasNomorKk) confidence += 0.30;
@@ -152,10 +246,6 @@ class KkExtractorHelper {
     confidence = confidence.clamp(0.0, 1.0);
 
     final bool isValid = missingRequirements.isEmpty;
-
-    // 8. Extract Model Data
-    final KartuKeluargaModel data =
-        _extractModel(rawText, recognizedText, nomorKk);
 
     return KartuKeluargaValidationResult(
       isValid: isValid,
@@ -170,27 +260,76 @@ class KkExtractorHelper {
       missingRequirements: missingRequirements,
       data: data,
       rawText: rawText,
+      isNomorKkMatch: isNomorKkMatch,
+      isNikPresent: isNikPresent,
+      isNamePresent: isNamePresent,
     );
+  }
+
+  static final RegExp _kkHeaderLabelPattern =
+      RegExp(r'\bNO\b|\bNO\.|\bNOMOR\b|\bNO\s*KK\b');
+
+  /// Extracts a valid 16-digit Nomor KK from a single header line without
+  /// letting letters from labels like `No.` (`o` -> `0`) corrupt the prefix.
+  static String? _extractKkDigitsFromLine(
+    String line, {
+    bool strictWholeLine = false,
+  }) {
+    if (strictWholeLine) {
+      final trimmed = line.trim();
+      if (!RegExp(r'^[0-9OoIlBbsSZzD\s.\-:]+$').hasMatch(trimmed)) {
+        return null;
+      }
+      final digits = trimmed.filterNumbersOnly();
+      if (digits.length == 16 && _isValidKkPrefix(digits)) {
+        return digits;
+      }
+      return null;
+    }
+
+    final withoutLabels = line.replaceAll(
+      RegExp(r'\b(KARTU|KELUARGA|NOMOR|NO\.?|KK|REPUBLIK|INDONESIA)\b',
+          caseSensitive: false),
+      ' ',
+    );
+
+    // 1. Clean numeric tokens first (handles "3201 0101 0101 0001" or "3201010101010001").
+    for (final match
+        in RegExp(r'(?<!\d)(?:\d[\s\-]?){15}\d(?!\d)').allMatches(withoutLabels)) {
+      final candidate = match.group(0)!.replaceAll(RegExp(r'[^0-9]'), '');
+      if (candidate.length == 16 && _isValidKkPrefix(candidate)) {
+        return candidate;
+      }
+    }
+
+    // 2. Fallback to OCR lookalike normalization only on digit-dominant segments.
+    for (final match
+        in RegExp(r'[0-9OoIlBbsSZzD\s\-]{16,}').allMatches(withoutLabels)) {
+      final rawSeg = match.group(0)!;
+      final realDigitsCount = RegExp(r'\d').allMatches(rawSeg).length;
+      if (realDigitsCount < 12) continue;
+      final normalized = rawSeg.filterNumbersOnly();
+      if (normalized.length >= 16) {
+        final candidate = normalized.substring(0, 16);
+        if (_isValidKkPrefix(candidate)) return candidate;
+      }
+    }
+    return null;
   }
 
   /// Identifies the 16-digit Nomor KK from the recognized text or raw string.
   static String? _findNomorKk(String rawText, RecognizedText? recognizedText) {
     // 1. Try finding by structure in RecognizedText if available
     if (recognizedText != null) {
-      // Search lines near "No." or "No. KK" or "KARTU KELUARGA"
+      // Search lines explicitly labeled with "No.", "Nomor", or "No KK"
+      // using word boundaries so names ending in "-NO" (e.g. SUTRISNO) do not match.
       for (final block in recognizedText.blocks) {
         for (final line in block.lines) {
           final upper = line.text.toUpperCase();
-          if (upper.contains('NO') ||
-              upper.contains('NOMOR') ||
-              upper.contains('KK')) {
-            final digits = line.text.filterNumbersOnly();
-            if (digits.length >= 16) {
-              final candidate = digits.substring(0, 16);
-              if (_isValidKkPrefix(candidate)) {
-                return candidate;
-              }
-            }
+          if (_kkHeaderLabelPattern.hasMatch(upper) ||
+              upper.contains('KARTU KELUARGA')) {
+            final candidate = _extractKkDigitsFromLine(line.text);
+            if (candidate != null) return candidate;
           }
         }
       }
@@ -202,32 +341,26 @@ class KkExtractorHelper {
           if (upper.contains('KARTU KELUARGA')) {
             // Check next lines within the block
             for (int j = i + 1; j < block.lines.length && j <= i + 3; j++) {
-              final digits = block.lines[j].text.filterNumbersOnly();
-              if (digits.length >= 16) {
-                final candidate = digits.substring(0, 16);
-                if (_isValidKkPrefix(candidate)) {
-                  return candidate;
-                }
-              }
+              final candidate = _extractKkDigitsFromLine(block.lines[j].text);
+              if (candidate != null) return candidate;
             }
           }
         }
       }
     }
 
-    // 2. Regex search in full raw text
+    // 2. Regex search in full raw text on labeled header lines (word-boundary safe)
     final lines = rawText.split('\n');
-    for (final line in lines) {
-      final upper = line.toUpperCase();
-      if (upper.contains('NO') ||
-          upper.contains('KK') ||
-          upper.contains('NOMOR')) {
-        final digits = line.filterNumbersOnly();
-        if (digits.length >= 16) {
-          final candidate = digits.substring(0, 16);
-          if (_isValidKkPrefix(candidate)) {
-            return candidate;
-          }
+    for (int i = 0; i < lines.length; i++) {
+      final upper = lines[i].toUpperCase();
+      if (_kkHeaderLabelPattern.hasMatch(upper) ||
+          upper.contains('KARTU KELUARGA')) {
+        final candidate = _extractKkDigitsFromLine(lines[i]);
+        if (candidate != null) return candidate;
+
+        if (upper.contains('KARTU KELUARGA') && i + 1 < lines.length) {
+          final nextCandidate = _extractKkDigitsFromLine(lines[i + 1]);
+          if (nextCandidate != null) return nextCandidate;
         }
       }
     }
@@ -242,12 +375,10 @@ class KkExtractorHelper {
       }
     }
 
-    // 4. Fallback: Clean line by line
+    // 4. Fallback: Clean numeric-only line by line
     for (final line in lines) {
-      final digits = line.filterNumbersOnly();
-      if (digits.length == 16 && _isValidKkPrefix(digits)) {
-        return digits;
-      }
+      final candidate = _extractKkDigitsFromLine(line, strictWholeLine: true);
+      if (candidate != null) return candidate;
     }
 
     return null;

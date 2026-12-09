@@ -67,7 +67,7 @@ class SuratSehatExtractorHelper {
 
     if (options.requireHeader && !hasHeader) {
       missingRequirements.add(
-          "Foto yang Anda unggah bukan dokumen Surat Keterangan Sehat. Pastikan  surat dan instansi kesehatan terbaca jelas.");
+          "Foto bukan Surat Keterangan Sehat. Pastikan surat & instansi terbaca jelas.");
     }
 
     // 2. Doctor / Examiner Detection
@@ -127,7 +127,7 @@ class SuratSehatExtractorHelper {
 
     if (matchedKeywords.length < options.minKeywordMatches) {
       missingRequirements.add(
-        "Foto yang Anda unggah bukan dokumen Surat Sehat yang valid. Silakan gunakan lembar dokumen fisik asli yang terbaca jelas.",
+        "Foto bukan Surat Sehat yang valid. Gunakan dokumen fisik asli yang jelas.",
       );
     }
 

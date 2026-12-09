@@ -12,17 +12,27 @@ extension TextLineExt on RecognizedText {
     'tempat/tgl',
     'tempat/tgl lahir',
     'tempattgl',
+    'tempattgl lahir',
     'tempat tgl lahir',
+    'tempat tgl',
     'jenis',
     'kelamin',
     'jenis kelamin',
     'alamat',
+    'rtrwe',
+    'rt/rwe',
     'rtrw',
     'rt/rw',
+    'rt / rw',
+    'rtbw',
     'rt',
     'rw',
     'keldesa',
     'kel/desa',
+    'kevdesa',
+    'kev/desa',
+    'kel./desa',
+    'kel / desa',
     'kelurahan',
     'desa',
     'kecamatan',
@@ -120,36 +130,39 @@ extension TextLineExt on RecognizedText {
   }
 
   /// Menemukan nilai field KTP dengan strategi berlapis:
-  /// 1. Cek teks di sebelah kanan (inline) secara spasial terlebih dahulu
-  /// 2. Cek apakah value ada di baris yang sama setelah membuang kata kunci key
+  /// 1. Cek apakah value sudah berada di baris yang sama setelah membuang label key
+  /// 2. Jika baris hanya berisi label, cari TextLine di sebelah kanan secara spasial
   String? findKtpFieldValue(TextLine line, String key) {
-    // 1. Cek apakah ada TextLine di sebelah kanan label pada baris yang sama (inline)
-    final inlineLine = findInline(line);
-    if (inlineLine != null) {
-      final cleanedInline = inlineLine.text.cleanKtpValue();
-      if (cleanedInline.isNotEmpty && !_isPureLabel(cleanedInline)) {
-        return cleanedInline;
-      }
-    }
-
-    // 2. Jika key dan value berada di satu TextLine yang sama (misal "Nama : FANES SETIAWAN")
-    // Bersihkan kata kunci spesifik 'key' dari awal
     final rawText = line.text.trim();
     final lowerRaw = rawText.toLowerCase();
     final lowerKey = key.toLowerCase();
 
     if (lowerRaw.startsWith(lowerKey)) {
       final remainder = rawText.substring(key.length);
-      final cleaned = remainder.cleanKtpValue();
-      if (cleaned.isNotEmpty && !_isPureLabel(cleaned)) {
-        return cleaned;
+      final hasBoundary =
+          remainder.isEmpty || RegExp(r'^[:=\-\s\.]').hasMatch(remainder);
+      if (hasBoundary) {
+        final cleaned = remainder.cleanKtpValue();
+        if (cleaned.isNotEmpty && !_isPureLabel(cleaned)) {
+          return cleaned;
+        }
       }
     }
 
-    // Fallback pembersihan label prefix umum
-    final cleanedSameLine = line.text.removeKtpLabelPrefix().cleanKtpValue();
-    if (cleanedSameLine.isNotEmpty && !_isPureLabel(cleanedSameLine)) {
-      return cleanedSameLine;
+    final strippedSameLine = rawText.removeKtpLabelPrefix();
+    if (strippedSameLine.length < rawText.length) {
+      final cleanedSameLine = strippedSameLine.cleanKtpValue();
+      if (cleanedSameLine.isNotEmpty && !_isPureLabel(cleanedSameLine)) {
+        return cleanedSameLine;
+      }
+    }
+
+    final inlineLine = findInline(line);
+    if (inlineLine != null) {
+      final cleanedInline = inlineLine.text.cleanKtpValue();
+      if (cleanedInline.isNotEmpty && !_isPureLabel(cleanedInline)) {
+        return cleanedInline;
+      }
     }
 
     return null;
@@ -343,6 +356,8 @@ extension StringExtension on String {
     'golongan darah',
     'gol. darah',
     'gol darah',
+    'tempattgl lahir',
+    'tempat tgl',
     'tempat/tgl',
     'tempattgl',
     'tempat lahir',
@@ -350,6 +365,8 @@ extension StringExtension on String {
     'kel/desa',
     'kel./desa',
     'kel / desa',
+    'kev/desa',
+    'kevdesa',
     'kelurahan',
     'keldesa',
     'kecamatan',
@@ -357,8 +374,12 @@ extension StringExtension on String {
     'pekerjaan',
     'pekeriaan',
     'alamat',
+    'rt/rwe',
+    'rtrwe',
     'rt/rw',
     'rt / rw',
+    'rtbw',
+    'rtrw',
     'agama',
     'nama',
     'desa',
@@ -546,23 +567,14 @@ extension StringExtension on String {
     return null;
   }
 
-  /// Ekstraksi & normalisasi cerdas pasangan RT/RW dari teks baris OCR.
-  ///
-  /// Sangat ringan (zero memory overhead) menggunakan regex terarah:
-  /// - Menangani pemisah standar: '/', '\', '|', '-', ':', atau spasi ('001/007', '001 007')
-  /// - Menangani teks 6 digit yang menempel tanpa pemisah ('001007' -> '001' / '007')
-  /// - Menangani karakter ambigu OCR numerik ('O'/'D' -> '0', 'I'/'l'/'|' -> '1', 'B' -> '8')
-  /// - Memastikan padding 3 digit standar e-KTP (misal '1/7' -> '001' / '007')
-  /// - Koreksi edge-case angka 0 vs 1 (misal '000' yang tidak ada di RT Indonesia)
-  Map<String, String>? parseRtRwCandidate() {
+  ({String? rt, String? rw})? _extractRawRtRwSegments() {
     String raw = removeKtpLabelPrefix().cleanKtpValue();
     if (raw.isEmpty) return null;
 
-    // Bersihkan kata label 'rt' atau 'rw' yang muncul di tengah teks (misal: "RT 003 RW 008" -> "003 / 008")
-    raw = raw.replaceAll(RegExp(r'\brt\b', caseSensitive: false), ' ')
-             .replaceAll(RegExp(r'\brw\b', caseSensitive: false), '/');
+    raw = raw
+        .replaceAll(RegExp(r'\brt\b', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'\brw\b', caseSensitive: false), '/');
 
-    // Normalisasi karakter OCR yang sering tertukar di area nomor RT/RW
     final normalized = raw
         .replaceAll('O', '0')
         .replaceAll('o', '0')
@@ -579,54 +591,70 @@ extension StringExtension on String {
         .replaceAll('S', '5')
         .replaceAll('s', '5');
 
-    // 1. Pola dengan pemisah: 1-3 digit (pemisah) 1-3 digit
-    // Contoh: "001/007", "001 / 007", "001-007", "001 007", "1/7"
-    final sepMatch = RegExp(r'\b(\d{1,3})\s*[\/\\\|\:\-\.\s]\s*(\d{1,3})\b')
-        .firstMatch(normalized);
+    final sepMatch =
+        RegExp(r'\b(\d{1,3})\s*[\/\\\|\:\-\.\s]\s*(\d{1,3})\b')
+            .firstMatch(normalized);
     if (sepMatch != null) {
-      String rt = sepMatch.group(1)!;
-      String rw = sepMatch.group(2)!;
-
-      // Koreksi jika RT terbaca 000 padahal RW valid (tidak ada RT 000 di administrasi RI)
-      if (rt == '000' || rt == '00' || rt == '0') {
-        rt = '001';
-      }
-
-      return {
-        'rt': rt.padLeft(3, '0'),
-        'rw': rw.padLeft(3, '0'),
-      };
+      return (rt: sepMatch.group(1)!, rw: sepMatch.group(2)!);
     }
 
-    // 2. Pola 6 digit angka menempel tanpa pemisah (misal: "001007")
     final stickMatch = RegExp(r'\b(\d{3})(\d{3})\b').firstMatch(normalized);
     if (stickMatch != null) {
-      String rt = stickMatch.group(1)!;
-      String rw = stickMatch.group(2)!;
-
-      if (rt == '000') rt = '001';
-
-      return {
-        'rt': rt,
-        'rw': rw,
-      };
+      return (rt: stickMatch.group(1)!, rw: stickMatch.group(2)!);
     }
 
-    // 3. Pola 4 digit angka menempel (misal: "0107" -> RT 01 RW 07)
     final stick4Match = RegExp(r'\b(\d{2})(\d{2})\b').firstMatch(normalized);
     if (stick4Match != null) {
-      String rt = stick4Match.group(1)!;
-      String rw = stick4Match.group(2)!;
-
-      if (rt == '00') rt = '01';
-
-      return {
-        'rt': rt.padLeft(3, '0'),
-        'rw': rw.padLeft(3, '0'),
-      };
+      return (rt: stick4Match.group(1)!, rw: stick4Match.group(2)!);
     }
 
     return null;
+  }
+
+  /// Ekstraksi & normalisasi cerdas pasangan RT/RW dari teks baris OCR.
+  ///
+  /// Menolak nilai RW 0/00/000 (sering terjadi saat digit terakhir RW terpotong)
+  /// agar tidak dipad secara diam-diam menjadi RW "000" yang tidak valid.
+  Map<String, String>? parseRtRwCandidate() {
+    final seg = _extractRawRtRwSegments();
+    if (seg == null) return null;
+
+    final int? rwNum = int.tryParse(seg.rw ?? '');
+    if (rwNum == null || rwNum == 0) {
+      return null;
+    }
+
+    final int? rtNum = int.tryParse(seg.rt ?? '');
+    final String rt = (rtNum == null || rtNum == 0)
+        ? '001'
+        : seg.rt!.padLeft(3, '0');
+
+    return {
+      'rt': rt,
+      'rw': seg.rw!.padLeft(3, '0'),
+    };
+  }
+
+  /// Ekstraksi parsial RT/RW yang tetap menyelamatkan RT valid ketika RW terpotong (mis. "001/00"),
+  /// sambil membiarkan RW bernilai null alih-alih menghasilkan "000".
+  Map<String, String?>? parseRtRwPartial() {
+    final seg = _extractRawRtRwSegments();
+    if (seg == null) return null;
+
+    final int? rtNum = int.tryParse(seg.rt ?? '');
+    final int? rwNum = int.tryParse(seg.rw ?? '');
+    if ((rtNum == null || rtNum == 0) && (rwNum == null || rwNum == 0)) {
+      return null;
+    }
+
+    final String? rt = (rtNum != null && rtNum > 0)
+        ? seg.rt!.padLeft(3, '0')
+        : (rwNum != null && rwNum > 0 ? '001' : null);
+    final String? rw =
+        (rwNum != null && rwNum > 0) ? seg.rw!.padLeft(3, '0') : null;
+
+    if (rt == null && rw == null) return null;
+    return {'rt': rt, 'rw': rw};
   }
 
   /// Membersihkan teks umum KTP (seperti Nama, Alamat, Tempat Lahir) dengan aman:

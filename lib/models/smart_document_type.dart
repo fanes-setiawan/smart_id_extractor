@@ -89,19 +89,20 @@ extension SmartDocumentTypeX on SmartDocumentType {
     switch (this) {
       case SmartDocumentType.ktp:
         return const [
-          'Hindari pantulan cahaya langsung atau kilau flash pada permukaan e-KTP',
+          'Pastikan menggunakan e-KTP fisik asli dalam kondisi baik, bersih, dan tidak rusak.',
+          'Hindari pantulan cahaya langsung atau kilau flash serta pastikan NIK dan Nama terbaca jelas.',
           'Letakkan kartu di atas permukaan datar berlatar belakang kontras/gelap',
         ];
       case SmartDocumentType.sim:
         return const [
-          'Pastikan seluruh fisik kartu SIM asli berada dalam bingkai foto.',
+          'Pastikan seluruh fisik kartu SIM asli dalam kondisi baik berada dalam bingkai foto.',
           'Judul SURAT IZIN MENGEMUDI dan data identitas terbaca jelas tanpa blur.',
           'Hindari pantulan kilatan cahaya lampu pada lapisan plastik kartu SIM.',
         ];
       case SmartDocumentType.kartuKeluarga:
         return const [
-          'Pastikan seluruh lembar fisik KK asli (bukan fotokopi) berada dalam bingkai foto.',
-          'Nomor Kartu Keluarga (16 digit) dan nama seluruh anggota keluarga terbaca jelas tanpa blur.',
+          'Pastikan seluruh lembar fisik KK asli dalam kondisi baik (bukan fotokopi/editan) berada dalam bingkai foto.',
+          'Nomor KK harus sama dengan saat registrasi serta Nama dan NIK Anda terbaca jelas di daftar keluarga.',
           'Gunakan pencahayaan yang cukup dan hindari bayangan tangan saat memotret dokumen.',
         ];
       case SmartDocumentType.suratSehat:

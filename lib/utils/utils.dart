@@ -35,6 +35,7 @@ Future<File?> cropCameraViewport({
   required File imageFile,
   required Size screenSize,
   required Rect viewportRect,
+  double bleedFraction = 0.0,
 }) async {
   try {
     var parse = await img.decodeImageFile(imageFile.absolute.path);
@@ -52,17 +53,18 @@ Future<File?> cropCameraViewport({
     final double offsetX = (displayedW - screenSize.width) / 2.0;
     final double offsetY = (displayedH - screenSize.height) / 2.0;
 
-    // Map screen viewportRect to image pixel coordinates
-    int cropX = ((viewportRect.left + offsetX) / scale).round();
-    int cropY = ((viewportRect.top + offsetY) / scale).round();
-    int cropW = (viewportRect.width / scale).round();
-    int cropH = (viewportRect.height / scale).round();
+    final double rawCropX = (viewportRect.left + offsetX) / scale;
+    final double rawCropY = (viewportRect.top + offsetY) / scale;
+    final double rawCropW = viewportRect.width / scale;
+    final double rawCropH = viewportRect.height / scale;
 
-    // Safe bounds clamping
-    cropX = cropX.clamp(0, parse.width - 1);
-    cropY = cropY.clamp(0, parse.height - 1);
-    cropW = cropW.clamp(1, parse.width - cropX);
-    cropH = cropH.clamp(1, parse.height - cropY);
+    final double bleedX = rawCropW * bleedFraction.clamp(0.0, 0.15);
+    final double bleedY = rawCropH * bleedFraction.clamp(0.0, 0.15);
+
+    int cropX = (rawCropX - bleedX).round().clamp(0, parse.width - 1);
+    int cropY = (rawCropY - bleedY).round().clamp(0, parse.height - 1);
+    int cropW = (rawCropW + bleedX * 2).round().clamp(1, parse.width - cropX);
+    int cropH = (rawCropH + bleedY * 2).round().clamp(1, parse.height - cropY);
 
     final cropped = img.copyCrop(
       parse,
@@ -585,7 +587,7 @@ CardCorners? detectFlexibleKtpCorners(
 
 /// Helper function to perform robust linear regression y = m*x + c
 /// with outlier rejection.
-MapEntry<double, double>? _fitLine(List<Offset> points, {bool vertical = false}) {
+MapEntry<double, double>? fitRobustLine(List<Offset> points, {bool vertical = false}) {
   if (points.length < 3) return null;
 
   double sumX = 0, sumY = 0, sumXY = 0, sumX2 = 0;
@@ -802,10 +804,10 @@ CardCorners _detectCardCorners(
       botPts.length >= 5 &&
       leftPts.length >= 5 &&
       rightPts.length >= 5) {
-    final topFit = _fitLine(topPts, vertical: false);
-    final botFit = _fitLine(botPts, vertical: false);
-    final leftFit = _fitLine(leftPts, vertical: true); // x = m*y + c
-    final rightFit = _fitLine(rightPts, vertical: true); // x = m*y + c
+    final topFit = fitRobustLine(topPts, vertical: false);
+    final botFit = fitRobustLine(botPts, vertical: false);
+    final leftFit = fitRobustLine(leftPts, vertical: true); // x = m*y + c
+    final rightFit = fitRobustLine(rightPts, vertical: true); // x = m*y + c
 
     if (topFit != null && botFit != null && leftFit != null && rightFit != null) {
       final double mTop = topFit.key;
@@ -901,8 +903,8 @@ Future<File?> cropAndDeskewImage(
       pow(corners.bottomRight.dy - corners.bottomLeft.dy, 2));
   final double maxW = max(topW, botW);
 
-  // Preserve high-definition sharpness: target width between 720 and 1200 px
-  final double targetW = maxW.clamp(720.0, 1200.0);
+  // Preserve full crisp text detail: allow up to 2000 px width and use cubic interpolation
+  final double targetW = maxW.clamp(900.0, 2000.0);
   final double targetH = targetW / 1.5858;
 
   final rectified = img.copyRectify(
@@ -912,7 +914,7 @@ Future<File?> cropAndDeskewImage(
     bottomLeft: img.Point(corners.bottomLeft.dx.round(), corners.bottomLeft.dy.round()),
     bottomRight: img.Point(corners.bottomRight.dx.round(), corners.bottomRight.dy.round()),
     toImage: img.Image(width: targetW.round(), height: targetH.round()),
-    interpolation: img.Interpolation.linear,
+    interpolation: img.Interpolation.cubic,
   );
 
   final List<int> cropByte = img.encodeJpg(rectified, quality: 95);

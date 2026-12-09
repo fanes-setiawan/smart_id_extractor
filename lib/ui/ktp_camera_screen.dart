@@ -12,6 +12,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../ktp_extractor.dart';
+import '../utils/camera_lifecycle_coordinator.dart';
 import '../utils/utils.dart';
 
 /// A full-screen live camera view with smart KTP card frame overlay,
@@ -111,14 +112,7 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
       if (mounted) {
         setState(() {});
       }
-      if (cameraController != null) {
-        try {
-          if (cameraController.value.isStreamingImages) {
-            cameraController.stopImageStream();
-          }
-        } catch (_) {}
-        cameraController.dispose();
-      }
+      CameraLifecycleCoordinator.release(cameraController);
     } else if (state == AppLifecycleState.resumed) {
       if (_controller == null || !_controller!.value.isInitialized) {
         _initCamera();
@@ -213,32 +207,25 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
 
     final oldController = _controller;
     _controller = null;
-    if (oldController != null) {
-      try {
-        if (oldController.value.isStreamingImages) {
-          await oldController.stopImageStream();
-        }
-      } catch (_) {}
-      try {
-        await oldController.dispose();
-      } catch (_) {}
+    if (mounted) {
+      setState(() {});
     }
-
-    final controller = CameraController(
-      camera,
-      ResolutionPreset.high,
-      enableAudio: false,
-      imageFormatGroup: Platform.isAndroid
-          ? ImageFormatGroup.nv21
-          : ImageFormatGroup.bgra8888,
-    );
+    await CameraLifecycleCoordinator.release(oldController);
 
     try {
-      await controller.initialize();
-      if (!mounted || _isDisposed) {
-        await controller.dispose();
-        return;
-      }
+      final controller = await CameraLifecycleCoordinator.openWithFallback(
+        description: camera,
+        presets: const [
+          ResolutionPreset.veryHigh,
+          ResolutionPreset.high,
+          ResolutionPreset.medium,
+        ],
+        enableAudio: false,
+        imageFormatGroup: Platform.isAndroid
+            ? ImageFormatGroup.nv21
+            : ImageFormatGroup.bgra8888,
+        isAborted: () => !mounted || _isDisposed,
+      );
 
       _controller = controller;
 
@@ -248,6 +235,7 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
       // Attempt auto-focus & exposure lock if supported
       try {
         await controller.setFocusMode(FocusMode.auto);
+        await controller.setFocusPoint(const Offset(0.5, 0.42));
       } catch (_) {}
       try {
         await controller.setExposureMode(ExposureMode.auto);
@@ -260,6 +248,56 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
     } catch (e) {
       // Ignored
     }
+  }
+
+  bool _needsSupplementalPass(KtpModel m) {
+    return !m.isDukcapilReady ||
+        m.confidenceScore < 0.85 ||
+        m.rt == null ||
+        m.rw == null ||
+        m.city == null ||
+        m.district == null ||
+        m.subDistrict == null ||
+        m.address == null ||
+        m.nationality == null ||
+        m.religion == null ||
+        m.occupation == null ||
+        m.marital == null ||
+        m.placeBirth == null;
+  }
+
+  Future<KtpModel> _extractWithFallback({
+    required File primaryImage,
+    File? secondaryImage,
+    required File originalImage,
+  }) async {
+    final List<KtpModel> candidates = [];
+    final Set<String> seenPaths = {};
+
+    Future<KtpModel> addPass(File file) async {
+      if (!seenPaths.add(file.path)) return candidates.last;
+      final result = await KtpExtractor.extractKtp(file);
+      candidates.add(result);
+      return result;
+    }
+
+    final originalModel = await addPass(originalImage);
+    if (!_needsSupplementalPass(originalModel)) {
+      return originalModel;
+    }
+
+    final primaryModel = await addPass(primaryImage);
+    var merged = KtpExtractor.pickBestAndMerge(candidates);
+    if (!_needsSupplementalPass(merged) && !_needsSupplementalPass(primaryModel)) {
+      return merged;
+    }
+
+    if (secondaryImage != null) {
+      await addPass(secondaryImage);
+      merged = KtpExtractor.pickBestAndMerge(candidates);
+    }
+
+    return merged;
   }
 
   void _startImageStream() {
@@ -278,9 +316,6 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
     }
 
     _isCapturing = true;
-
-    // Haptic feedback
-    HapticFeedback.heavyImpact();
 
     if (mounted) {
       setState(() {});
@@ -304,8 +339,8 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
         return;
       }
 
-      // Capture high-definition picture
       final XFile picture = await controller.takePicture();
+      HapticFeedback.heavyImpact();
       final File originalFile = File(picture.path);
 
       // Immediately freeze the captured frame so moving the camera doesn't change what's on screen
@@ -315,32 +350,28 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
         });
       }
 
-      // 1. Direct Viewport Crop: Since user positioned physical KTP inside the viewfinder frame,
-      // crop directly matching the frame on screen for a clean, straight, zero-distortion card image.
       final double cardWidth = 358.w;
       final double cardHeight = cardWidth / 1.5858;
       final File? frameCrop = await cropCameraViewport(
         imageFile: originalFile,
         screenSize: Size(cardWidth, cardHeight),
         viewportRect: Rect.fromLTWH(0, 0, cardWidth, cardHeight),
+        bleedFraction: 0.03,
       );
 
-      // 2. Intelligent deskew fallback if needed
       final File? objectCroppedFile =
           await KtpExtractor.cropImageForKtp(originalFile);
 
-      File finalImage = frameCrop ?? objectCroppedFile ?? originalFile;
+      final File finalImage = frameCrop ?? objectCroppedFile ?? originalFile;
 
-      // Extract KTP data
-      KtpModel model = await KtpExtractor.extractKtp(finalImage);
-
-      // Dual-pass fallback if crop lost NIK
-      if (model.nik == null) {
-        final fallbackModel = await KtpExtractor.extractKtp(originalFile);
-        if (fallbackModel.nik != null) {
-          model = fallbackModel;
-        }
-      }
+      final KtpModel model = await _extractWithFallback(
+        primaryImage: finalImage,
+        secondaryImage:
+            objectCroppedFile != null && objectCroppedFile.path != finalImage.path
+                ? objectCroppedFile
+                : null,
+        originalImage: originalFile,
+      );
 
       final File? photoFile = await KtpExtractor.cropKtpPhotoFile(finalImage);
 
@@ -353,7 +384,7 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
           });
           showCustomSnackBar(
             context,
-            'Foto yang Anda ambil bukan dokumen KTP yang valid. Pastikan fisik e-KTP berada di dalam bingkai dan NIK terlihat jelas.',
+            'Foto bukan dokumen KTP yang valid. Pastikan e-KTP di bingkai & NIK jelas.',
           );
           if (widget.autoCapture &&
               _controller != null &&
@@ -439,18 +470,11 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
       final File? croppedFile =
           await KtpExtractor.cropImageForKtp(originalFile);
 
-      // Extract KTP data
-      KtpModel model =
-          await KtpExtractor.extractKtp(croppedFile ?? originalFile);
-      File finalImage = croppedFile ?? originalFile;
-
-      // Dual-pass fallback if crop lost NIK
-      if (model.nik == null && croppedFile != null) {
-        final fallbackModel = await KtpExtractor.extractKtp(originalFile);
-        if (fallbackModel.nik != null) {
-          model = fallbackModel;
-        }
-      }
+      final File finalImage = croppedFile ?? originalFile;
+      final KtpModel model = await _extractWithFallback(
+        primaryImage: finalImage,
+        originalImage: originalFile,
+      );
 
       final File? photoFile = await KtpExtractor.cropKtpPhotoFile(finalImage);
 
@@ -463,7 +487,7 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
           });
           showCustomSnackBar(
             context,
-            'Foto yang Anda ambil bukan dokumen e-KTP yang valid. Pastikan fisik e-KTP berada di dalam bingkai dan NIK terlihat jelas.',
+            'Foto bukan dokumen e-KTP yang valid. Pastikan e-KTP di bingkai & NIK jelas.',
           );
           if (widget.autoCapture &&
               _controller != null &&
@@ -509,14 +533,7 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
     _laserAnimationController.dispose();
     final controller = _controller;
     _controller = null;
-    if (controller != null) {
-      try {
-        if (controller.value.isStreamingImages) {
-          controller.stopImageStream();
-        }
-      } catch (_) {}
-      controller.dispose();
-    }
+    CameraLifecycleCoordinator.release(controller);
     super.dispose();
   }
 
