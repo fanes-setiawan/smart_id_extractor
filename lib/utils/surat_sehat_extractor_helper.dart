@@ -55,6 +55,55 @@ class SuratSehatExtractorHelper {
     RecognizedText? recognizedText,
   }) {
     final String upper = rawText.toUpperCase();
+    final String compactText =
+        rawText.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+    if (options.simpleKeywordMode) {
+      final List<String> missing = [];
+      final bool hasAnyText = compactText.length >= 10;
+      final bool hasSehatKeyword =
+          upper.contains('SURAT SEHAT') || upper.contains('SEHAT');
+
+      final bool isLikelyKtp = upper.contains('KARTU TANDA PENDUDUK') ||
+          (upper.contains('NIK') &&
+              upper.contains('PROVINSI') &&
+              upper.contains('KEWARGANEGARAAN'));
+      final bool isLikelyKk = upper.contains('KARTU KELUARGA');
+      final bool isLikelySim = upper.contains('SURAT IZIN MENGEMUDI') ||
+          upper.contains('DRIVING LICENSE');
+
+      if (!hasAnyText) {
+        missing.add(
+          'Teks pada dokumen Surat Sehat tidak terdeteksi. Pastikan foto jelas & tidak blur.',
+        );
+      } else if (isLikelyKtp || isLikelyKk || isLikelySim) {
+        missing.add(
+          'Dokumen terdeteksi sebagai KTP/KK/SIM, bukan Surat Keterangan Sehat.',
+        );
+      } else if (!hasSehatKeyword) {
+        missing.add(
+          'Dokumen tidak mengandung teks "Sehat" atau "Surat Sehat". Pastikan foto jelas.',
+        );
+      }
+
+      final SuratSehatModel model = parseFromText(rawText);
+      final bool valid = missing.isEmpty;
+      return SuratSehatValidationResult(
+        isValid: valid,
+        hasHeader: hasSehatKeyword,
+        hasDokter: model.namaDokter != null,
+        hasFaskes: model.namaFaskes != null,
+        hasPemeriksaanFisik:
+            model.tekananDarah != null || model.beratBadan != null,
+        matchedKeywords: hasSehatKeyword ? const ['SEHAT'] : const [],
+        matchedKeywordCount: hasSehatKeyword ? 1 : 0,
+        confidence: valid ? 0.9 : 0.1,
+        missingRequirements: missing,
+        data: model,
+        rawText: rawText,
+      );
+    }
+
     final List<String> missingRequirements = [];
 
     // 1. Header Validation

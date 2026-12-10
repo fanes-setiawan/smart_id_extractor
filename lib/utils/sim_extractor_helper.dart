@@ -1,5 +1,6 @@
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import '../models/sim_validation.dart';
+import 'document_identity_matcher.dart';
 import 'ext.dart';
 
 /// Helper for validating whether an image / OCR text corresponds to an authentic Indonesian SIM.
@@ -184,29 +185,126 @@ class SimExtractorHelper {
     return 'SIM $norm';
   }
 
+  static final RegExp _simNonNameKeywords = RegExp(
+    r'\b(INDONESIA|SURAT|IZIN|IJIN|MENGEMUDI|DRIVING|LICENSE|POLRI|KORLANTAS|KEPOLISIAN|KEPALA|TEMPAT|LAHIR|PLACE|BIRTH|DARAH|BLOOD|PRIA|WANITA|MALE|FEMALE|ALAMAT|ADDRESS|PEKERJAAN|OCCUPATION|BERLAKU|EXPIR|DITERBITKAN|ISSUED|SATPAS|POLDA|POLRES|METRO|GOLONGAN|GOL)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _simNameLabelRegex = RegExp(
+    r'^\s*(?:1\s*[.)]?\s*)?(?:NAMA(?:\s*/\s*NAME)?|NAME)\s*[:=\-]?\s*(.*)$',
+    caseSensitive: false,
+  );
+
+  static String? _cleanSimNameCandidate(String raw) {
+    var cleaned = raw
+        .replaceAll(RegExp(r'^\s*1\s*[.)]\s*'), '')
+        .replaceAll(RegExp(r'^[:=\-./\s]+|[:=\-./\s]+$'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (cleaned.length < 3) return null;
+    if (RegExp(r'^[0-9\-\s./]+$').hasMatch(cleaned)) return null;
+    if (RegExp(r'^\s*[2-6]\s*[.)]').hasMatch(cleaned)) return null;
+    if (_simNonNameKeywords.hasMatch(cleaned)) return null;
+    if (RegExp(r'\b\d{2}[-/]\d{2}[-/]\d{4}\b').hasMatch(cleaned)) return null;
+    return cleaned.toUpperCase();
+  }
+
+  /// Extracts the SIM holder's full name from OCR lines (`1. NAMA : ...`,
+  /// Smart SIM `1. NAMA / NAME\n<VALUE>`, or classic `1. <NAME>`).
+  static String? _detectNama(
+    String rawText,
+    RecognizedText? recognizedText,
+  ) {
+    final List<String> lines = _sortedOcrLines(rawText, recognizedText);
+
+    // 1. Explicit "NAMA" / "NAME" label lines (classic or Smart SIM)
+    for (int i = 0; i < lines.length; i++) {
+      final line = lines[i].trim();
+      if (line.isEmpty) continue;
+      final labelMatch = _simNameLabelRegex.firstMatch(line);
+      if (labelMatch != null) {
+        final inline = _cleanSimNameCandidate(labelMatch.group(1) ?? '');
+        if (inline != null) return inline;
+
+        for (int j = i + 1; j < lines.length && j <= i + 2; j++) {
+          final nextCand = _cleanSimNameCandidate(lines[j]);
+          if (nextCand != null) return nextCand;
+        }
+      }
+    }
+
+    // 2. Classic SIM numbered line ("1. VERI VARDIA") without "NAMA" keyword
+    for (final rawLine in lines) {
+      final line = rawLine.trim();
+      final numberedMatch = RegExp(r'^1\s*[.)]\s*(.+)$').firstMatch(line);
+      if (numberedMatch != null) {
+        final cand = _cleanSimNameCandidate(numberedMatch.group(1)!);
+        if (cand != null) return cand;
+      }
+    }
+
+    return null;
+  }
+
+  static List<String> _sortedOcrLines(
+    String rawText,
+    RecognizedText? recognizedText,
+  ) {
+    if (recognizedText == null) return rawText.split('\n');
+    final allLines = [
+      for (final block in recognizedText.blocks) ...block.lines,
+    ]..sort((a, b) {
+        final dy = a.boundingBox.top.compareTo(b.boundingBox.top);
+        return dy != 0 ? dy : a.boundingBox.left.compareTo(b.boundingBox.left);
+      });
+    return allLines.map((l) => l.text).toList();
+  }
+
   static String? _detectGolongan(
     String rawText,
     RecognizedText? recognizedText,
   ) {
-    final List<String> lines;
-    if (recognizedText != null) {
-      final allLines = [
-        for (final block in recognizedText.blocks) ...block.lines,
-      ]..sort((a, b) => a.boundingBox.top.compareTo(b.boundingBox.top));
-      lines = allLines.map((l) => l.text).toList();
-    } else {
-      lines = rawText.split('\n');
+    final List<String> lines = _sortedOcrLines(rawText, recognizedText);
+
+    // Track blood-type lines ("GOL. DARAH : B") so an isolated blood-type letter
+    // is never mistaken for a SIM class.
+    bool isAdjacentBloodTypeTrap(int idx, String upper) {
+      if (upper != 'A' && upper != 'B' && upper != 'O' && upper != 'AB') {
+        return false;
+      }
+      for (int k = idx - 1; k <= idx + 1; k++) {
+        if (k < 0 || k >= lines.length || k == idx) continue;
+        final neighbor = lines[k].toUpperCase();
+        if (neighbor.contains('DARAH') ||
+            neighbor.contains('BLOOD') ||
+            neighbor.contains('PRIA') ||
+            neighbor.contains('WANITA') ||
+            neighbor.contains('MALE') ||
+            neighbor.contains('FEMALE')) {
+          return true;
+        }
+      }
+      return false;
     }
 
     // Pass 1: Standalone badge lines (most reliable on Polri SIM & Smart SIM)
     for (int i = 0; i < lines.length; i++) {
       final prepared = _preprocessOcrRomanNumerals(lines[i]);
       final upper = prepared.toUpperCase().trim();
-      if (upper.isEmpty || _isNonClassLine(upper)) continue;
+      if (upper.isEmpty ||
+          _isNonClassLine(upper) ||
+          isAdjacentBloodTypeTrap(i, upper)) {
+        continue;
+      }
 
       final match = _standaloneClassRegex.firstMatch(upper);
       if (match != null) {
         String rawClass = match.group(1)!;
+        // Indonesian SIM never uses plain "B" alone (always BI/BII), whereas blood type "B"
+        // frequently wraps onto its own OCR line. Skip bare standalone "B".
+        if (rawClass.trim() == 'B' && !upper.contains('SIM')) {
+          continue;
+        }
         if (!rawClass.toUpperCase().contains('UMUM') && i + 1 < lines.length) {
           final nextUpper = lines[i + 1].toUpperCase().trim();
           if (nextUpper == 'UMUM') {
@@ -285,9 +383,10 @@ class SimExtractorHelper {
       }
     }
 
-    // 3. Detect SIM Class / Golongan
+    // 3. Detect SIM Class / Golongan & Holder Name
     final String? detectedGolongan = _detectGolongan(rawText, recognizedText);
     final bool hasGolongan = detectedGolongan != null;
+    final String? detectedNama = _detectNama(rawText, recognizedText);
 
     // 4. Detect Nomor SIM (12-14 digits classic OR 16 digits NIK-SIM)
     String? detectedNomorSim;
@@ -367,6 +466,24 @@ class SimExtractorHelper {
           .add('Golongan SIM (A/B/C/D) tidak terdeteksi jelas pada kartu SIM.');
     }
 
+    final String? expectedNameTrimmed = options.expectedName?.trim();
+    bool? isNameMatch;
+    if (expectedNameTrimmed != null && expectedNameTrimmed.isNotEmpty) {
+      isNameMatch = matchesNameInDocument(
+        expectedNameTrimmed,
+        rawText,
+        additionalCandidates: [detectedNama],
+        allowAbbreviationAndTitles: true,
+      );
+      if (!isNameMatch) {
+        missingRequirements.add(
+          detectedNama != null
+              ? 'Nama pada SIM ($detectedNama) tidak sesuai dengan nama KTP Anda.'
+              : 'Nama pada SIM tidak terbaca atau tidak sesuai dengan nama KTP Anda.',
+        );
+      }
+    }
+
     if (options.requireNomorSim && !hasNomorSim) {
       missingRequirements.add(
           'Nomor SIM tidak terdeteksi. Pastikan kartu SIM terbaca tajam tanpa blur.');
@@ -399,6 +516,9 @@ class SimExtractorHelper {
       isGolonganMatch: isGolonganMatch,
       hasNomorSim: hasNomorSim,
       nomorSim: detectedNomorSim,
+      nama: detectedNama,
+      expectedName: expectedNameTrimmed,
+      isNameMatch: isNameMatch,
       matchedKeywordsCount: matchedKeywords.length,
       matchedKeywords: matchedKeywords,
       missingRequirements: missingRequirements,

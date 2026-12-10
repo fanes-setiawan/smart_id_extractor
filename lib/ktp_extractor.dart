@@ -14,12 +14,14 @@ import 'utils/utils.dart';
 import 'models/kartu_keluarga_model.dart';
 import 'models/kartu_keluarga_validation.dart';
 import 'models/ktp_model.dart';
+import 'models/ktp_validation.dart';
 import 'models/passport_model.dart';
 import 'models/sim_validation.dart';
 import 'models/smart_document_type.dart';
 import 'models/surat_sehat_model.dart';
 import 'models/surat_sehat_validation.dart';
 import 'utils/document_cropper.dart';
+import 'utils/document_identity_matcher.dart';
 import 'utils/kk_extractor_helper.dart';
 import 'utils/sim_extractor_helper.dart';
 import 'utils/surat_sehat_extractor_helper.dart';
@@ -653,18 +655,18 @@ class KtpExtractor {
             }
           }
 
-          // Bersihkan sisa-sisa label OCR typo seperti "/TAL LAHIR", "VTAL LAHIR", "GL LAHIR", "IGL LAHIR", "TGL LAHIR", "LAHIR"
+          // Bersihkan sisa-sisa label OCR typo seperti "/TAL LAHIR", "VTAL LAHIR", "GL LAHIR", "QL LAHIRP", "TGL LAHIR", "LAHIR"
           rawPlace = rawPlace
               .replaceFirst(
                   RegExp(
-                      r'^[\/\\\:\s\.\-]*(vtal|vial|vital|tal|tgilahir|tglahir|qgl|qil|ql|igl|gl|tgl|tgi|tempat|lahir|tgllahir|tempat\/tgl)+[\s\.\:\/\-–]*(lahir)?[\s\.\:\/\-–:pP]*',
+                      r'^[\/\\\:\s\.\-]*(vtal|vial|vital|tal|tgilahir|tglahir|qgl|qil|ql|igl|gl|tgl|tgi|tempat|lahir|tgllahir|tempat\/tgl)+[\s\.\:\/\-–]*(lahir[pP\:\.\-\s]*)?[\s\.\:\/\-–pP]*',
                       caseSensitive: false),
                   '')
               .trim();
           // Tangani jika kata 'lahir', 'tgilahir', atau 'lahil' masih menempel di awal kata tempat lahir (misal: "LAHIRJAKARTA")
           rawPlace = rawPlace
               .replaceFirst(
-                  RegExp(r'^(tgilahir|tglahir|lahil|lahir)[\s\.\:]*',
+                  RegExp(r'^(tgilahir|tglahir|lahil|lahir)[pP\s\.\:]*',
                       caseSensitive: false),
                   '')
               .trim();
@@ -1300,6 +1302,15 @@ class KtpExtractor {
 
     // 3. Fallback Sub-District (Kel/Desa) dan District (Kecamatan)
     final upperAll = recognizedText.text.toUpperCase();
+    if (subDistrict != null && subDistrict.length >= 4) {
+      // Recover missing first char on district (misal 'EPUS' ketika kelurahan 'TEPUS')
+      if (district != null &&
+          district.length >= 3 &&
+          subDistrict.length == district.length + 1 &&
+          subDistrict.endsWith(district)) {
+        district = subDistrict;
+      }
+    }
     if (district != null) {
       // Jika subDistrict diawali noise 'I' padahal cocok dengan district (contoh 'IEPUS' vs 'TEPUS')
       if (subDistrict != null &&
@@ -1430,9 +1441,26 @@ class KtpExtractor {
   static int _modelQualityRank(KtpModel m) {
     int rank = (m.confidenceScore * 100).round();
     if (m.isDukcapilReady) rank += 200;
-    if (m.nik != null && m.nik!.isPlausibleNik) rank += 150;
+    if (m.nik != null && m.nik!.isPlausibleNik) {
+      rank += 150;
+      if (m.birthDay != null && m.birthDay!.isNotEmpty) {
+        final int nikDay = int.parse(m.nik!.substring(6, 8));
+        final int rawDay = nikDay > 40 ? nikDay - 40 : nikDay;
+        final String expectedPrefix =
+            '${rawDay.toString().padLeft(2, '0')}-${m.nik!.substring(8, 10)}';
+        if (m.birthDay!.startsWith(expectedPrefix)) rank += 15;
+      }
+    }
     if (_isValidRtRwPart(m.rt) && _isValidRtRwPart(m.rw)) rank += 20;
     if (!_isInvalidCityValue(m.city)) rank += 15;
+    if (_isReadableTextField(m.district, minLen: 3) &&
+        _isReadableTextField(m.subDistrict, minLen: 3)) {
+      rank += 12;
+    }
+    if (m.province != null &&
+        KtpRegionData.provinces.values.contains(m.province!.toUpperCase().trim())) {
+      rank += 10;
+    }
     for (final v in [
       m.name,
       m.birthDay,
@@ -1698,6 +1726,329 @@ class KtpExtractor {
       isDukcapilReady: isDukcapilReady,
       validationNotes: notes,
     );
+  }
+
+  static bool _isReadableTextField(String? value, {int minLen = 2}) {
+    if (value == null) return false;
+    final trimmed = value.trim().toUpperCase();
+    if (trimmed.length < minLen) return false;
+    final letters = trimmed.replaceAll(RegExp(r'[^A-Z]'), '');
+    if (letters.length < minLen) return false;
+    const pureLabels = {
+      'NIK',
+      'NAMA',
+      'TEMPAT',
+      'LAHIR',
+      'JENIS KELAMIN',
+      'ALAMAT',
+      'KEL DESA',
+      'KECAMATAN',
+      'AGAMA',
+      'STATUS PERKAWINAN',
+      'PEKERJAAN',
+      'KEWARGANEGARAAN',
+      'BERLAKU HINGGA',
+    };
+    return !pureLabels.contains(trimmed);
+  }
+
+  static bool _rawTextExplicitlyHasEmptyRtRw(String? rawText) {
+    if (rawText == null || rawText.trim().isEmpty) return false;
+    return RegExp(
+      r'RT\s*/?\s*RW\s*[:\s\-]*(?:0{1,3}\s*/\s*0{1,3}|-\s*/\s*-)',
+      caseSensitive: false,
+    ).hasMatch(rawText);
+  }
+
+  static int _countKtpKeywords(String rawText) {
+    if (rawText.trim().isEmpty) return 0;
+    final upper = rawText.toUpperCase();
+    const keywords = [
+      'PROVINSI',
+      'KABUPATEN',
+      'KOTA',
+      'NIK',
+      'NAMA',
+      'TEMPAT',
+      'LAHIR',
+      'JENIS',
+      'KELAMIN',
+      'ALAMAT',
+      'RT/RW',
+      'KEL/DESA',
+      'KECAMATAN',
+      'AGAMA',
+      'PERKAWINAN',
+      'PEKERJAAN',
+      'KEWARGA',
+      'BERLAKU',
+    ];
+    int count = 0;
+    for (final kw in keywords) {
+      if (upper.contains(kw)) count++;
+    }
+    return count;
+  }
+
+  static bool _isDetailedKtpComplete(
+    KtpModel model, {
+    KtpValidationOptions options = const KtpValidationOptions(),
+  }) {
+    if (!validateKtpReadability(model, options: options).isValid) return false;
+    return model.confidenceScore >= 0.85 &&
+        model.rt != null &&
+        model.rw != null &&
+        model.city != null &&
+        model.district != null &&
+        model.subDistrict != null &&
+        model.address != null &&
+        model.nationality != null &&
+        model.religion != null &&
+        model.occupation != null &&
+        model.marital != null &&
+        model.placeBirth != null &&
+        model.validUntil != null;
+  }
+
+  /// Validates that [model] was extracted from a clear, genuine Indonesian e-KTP
+  /// and satisfies optional [KtpValidationOptions] (NIK/name matching & strict
+  /// field readability). Returns actionable Indonesian feedback for end users.
+  static KtpReadabilityResult validateKtpReadability(
+    KtpModel model, {
+    KtpValidationOptions options = const KtpValidationOptions(),
+  }) {
+    final rawText = model.rawText ?? '';
+    final keywordCount = _countKtpKeywords(rawText);
+    final nik = model.nik?.trim();
+
+    if (nik == null || nik.isEmpty) {
+      return KtpReadabilityResult(
+        isValid: false,
+        errorMessage: keywordCount < 2
+            ? 'Foto bukan e-KTP valid atau terlalu buram. Posisikan seluruh e-KTP di dalam bingkai.'
+            : 'NIK (16 digit) pada e-KTP tidak terbaca. Pastikan foto fokus, terang, dan tidak silau.',
+        unreadableFields: const ['NIK'],
+        confidenceScore: model.confidenceScore,
+      );
+    }
+
+    if (nik.length != 16 || !nik.isPlausibleNik) {
+      return KtpReadabilityResult(
+        isValid: false,
+        errorMessage:
+            'Nomor NIK e-KTP kurang jelas terbaca ($nik). Ulangi foto dengan lebih fokus.',
+        unreadableFields: const ['NIK'],
+        confidenceScore: model.confidenceScore,
+      );
+    }
+
+    final expectedNik = normalizeDigits16(options.expectedNik);
+    if (expectedNik != null && nik != expectedNik) {
+      return KtpReadabilityResult(
+        isValid: false,
+        errorMessage:
+            'NIK pada e-KTP ($nik) tidak sesuai dengan NIK saat registrasi.',
+        confidenceScore: model.confidenceScore,
+      );
+    }
+
+    final bool hasName = _isReadableTextField(model.name, minLen: 2);
+    final bool hasBirth = _isReadableTextField(model.placeBirth, minLen: 2) &&
+        model.birthDay != null &&
+        RegExp(r'^\d{2}-\d{2}-\d{4}$').hasMatch(model.birthDay!);
+    final bool hasGender =
+        model.gender == 'LAKI-LAKI' || model.gender == 'PEREMPUAN';
+    final bool hasAddress = _isReadableTextField(model.address, minLen: 3);
+    final bool hasRtRw =
+        (_isValidRtRwPart(model.rt) && _isValidRtRwPart(model.rw)) ||
+            _rawTextExplicitlyHasEmptyRtRw(rawText);
+    final bool hasSubDistrict =
+        _isReadableTextField(model.subDistrict, minLen: 3);
+    final bool hasDistrict = _isReadableTextField(model.district, minLen: 3);
+    final bool hasProvinceAndCity =
+        _isReadableTextField(model.province, minLen: 3) &&
+            !_isInvalidCityValue(model.city);
+
+    final List<String> unreadable = [];
+    if (!hasName) unreadable.add('Nama');
+    if (!hasBirth) unreadable.add('Tempat/Tgl Lahir');
+    if (!hasGender) unreadable.add('Jenis Kelamin');
+    if (!hasAddress) unreadable.add('Alamat');
+    if (!hasRtRw) unreadable.add('RT/RW');
+    if (!hasSubDistrict) unreadable.add('Kel/Desa');
+    if (!hasDistrict) unreadable.add('Kecamatan');
+    if (!hasProvinceAndCity) unreadable.add('Provinsi/Kabupaten');
+
+    final expectedName = options.expectedName?.trim();
+    if (expectedName != null && expectedName.isNotEmpty) {
+      if (!hasName) {
+        return KtpReadabilityResult(
+          isValid: false,
+          errorMessage:
+              'Foto KTP kurang jelas: bagian Nama tidak terbaca. Ulangi foto dengan cahaya terang & fokus.',
+          unreadableFields: unreadable,
+          confidenceScore: model.confidenceScore,
+        );
+      }
+      final hasMatchedName = matchesNameInDocument(
+        expectedName,
+        rawText,
+        additionalCandidates: [model.name],
+        allowAbbreviationAndTitles: expectedNik != null && nik == expectedNik,
+      );
+      if (!hasMatchedName) {
+        return KtpReadabilityResult(
+          isValid: false,
+          errorMessage:
+              'Nama pada e-KTP tidak sesuai dengan nama pendaftaran Anda.',
+          unreadableFields: unreadable,
+          confidenceScore: model.confidenceScore,
+        );
+      }
+    }
+
+    if (!options.strictReadability) {
+      return KtpReadabilityResult(
+        isValid: true,
+        confidenceScore: model.confidenceScore,
+      );
+    }
+
+    if (unreadable.isNotEmpty) {
+      final msg = unreadable.length <= 3
+          ? 'Foto KTP kurang jelas: bagian ${unreadable.join(', ')} tidak terbaca. Ulangi di tempat terang & fokus.'
+          : 'Foto KTP Anda kurang jelas sehingga teks tidak terbaca utuh. Ulangi dengan cahaya terang & fokus.';
+      return KtpReadabilityResult(
+        isValid: false,
+        errorMessage: msg,
+        unreadableFields: unreadable,
+        confidenceScore: model.confidenceScore,
+      );
+    }
+
+    int secondaryReadable = 0;
+    for (final v in [
+      model.religion,
+      model.marital,
+      model.occupation,
+      model.nationality,
+      model.validUntil,
+    ]) {
+      if (v != null && v.trim().isNotEmpty) secondaryReadable++;
+    }
+
+    if (secondaryReadable < 3 ||
+        !model.isDukcapilReady ||
+        model.confidenceScore < options.minConfidenceScore) {
+      return KtpReadabilityResult(
+        isValid: false,
+        errorMessage:
+            'Foto KTP Anda kurang jelas atau terkena pantulan cahaya. Ulangi foto agar semua data terbaca jelas.',
+        confidenceScore: model.confidenceScore,
+      );
+    }
+
+    return KtpReadabilityResult(
+      isValid: true,
+      confidenceScore: model.confidenceScore,
+    );
+  }
+
+  /// Runs multi-pass KTP OCR extraction, automatically triggering zoomed card
+  /// region crops (`text_col`, `upper`, `lower`, `gray_enh`) whenever initial
+  /// passes leave missing fields or fail [validateKtpReadability].
+  static Future<KtpModel> extractKtpWithZoomFallback({
+    required File primaryImage,
+    File? secondaryImage,
+    required File originalImage,
+    KtpValidationOptions options = const KtpValidationOptions(),
+  }) async {
+    final List<KtpModel> candidates = [];
+    final Set<String> seenPaths = {};
+    final List<File> tempFiles = [];
+
+    Future<KtpModel> addPass(File file) async {
+      if (!seenPaths.add(file.path)) return candidates.last;
+      final model = await extractKtp(file);
+      candidates.add(model);
+      return model;
+    }
+
+    try {
+      await addPass(primaryImage);
+      var merged = pickBestAndMerge(candidates);
+      if (_isDetailedKtpComplete(merged, options: options)) {
+        return merged;
+      }
+
+      if (seenPaths.contains(originalImage.path) == false) {
+        await addPass(originalImage);
+        merged = pickBestAndMerge(candidates);
+        if (_isDetailedKtpComplete(merged, options: options)) {
+          return merged;
+        }
+      }
+
+      if (secondaryImage != null && !seenPaths.contains(secondaryImage.path)) {
+        await addPass(secondaryImage);
+        merged = pickBestAndMerge(candidates);
+        if (_isDetailedKtpComplete(merged, options: options)) {
+          return merged;
+        }
+      }
+
+      // Zoomed multi-band KTP OCR pass (similar to zoomed KK table passes)
+      File zoomSource = primaryImage;
+      List<File> zoomedBands = await DocumentCropper.createZoomedKtpBands(
+        zoomSource,
+      );
+      if (zoomedBands.isEmpty &&
+          secondaryImage != null &&
+          secondaryImage.path != zoomSource.path) {
+        zoomedBands = await DocumentCropper.createZoomedKtpBands(
+          secondaryImage,
+        );
+      }
+      if (zoomedBands.isEmpty) {
+        final File? rectifiedCard = await DocumentCropper.cropDocument(
+          originalImage,
+          SmartDocumentType.ktp,
+        );
+        if (rectifiedCard != null) {
+          tempFiles.add(rectifiedCard);
+          zoomedBands = await DocumentCropper.createZoomedKtpBands(
+            rectifiedCard,
+          );
+        }
+      }
+      if (zoomedBands.isEmpty) {
+        final File? enhancedCopy =
+            await DocumentCropper.createEnhancedOcrCopy(primaryImage);
+        if (enhancedCopy != null) {
+          zoomedBands = [enhancedCopy];
+        }
+      }
+
+      tempFiles.addAll(zoomedBands);
+
+      for (final bandFile in zoomedBands) {
+        await addPass(bandFile);
+        merged = pickBestAndMerge(candidates);
+        if (_isDetailedKtpComplete(merged, options: options)) {
+          return merged;
+        }
+      }
+
+      return merged;
+    } finally {
+      for (final f in tempFiles) {
+        try {
+          if (await f.exists()) {
+            await f.delete();
+          }
+        } catch (_) {}
+      }
+    }
   }
 
   /// Crops the passport area from the provided image using object detection.

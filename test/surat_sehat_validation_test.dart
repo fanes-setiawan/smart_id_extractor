@@ -140,6 +140,45 @@ Menyatakan keadaan SEHAT.
       expect(SmartDocumentType.ktp.submitButtonLabel, 'Kirim');
       expect(SmartDocumentType.suratSehat.submitButtonLabel, 'Kirim & Selesaikan Verifikasi');
     });
+
+    test('Simple keyword mode validates text + "sehat" / "surat sehat" without requiring patient name', () {
+      const opts = SuratSehatValidationOptions(simpleKeywordMode: true);
+
+      // Handwritten blank form where only printed "SURAT KETERANGAN SEHAT" is readable
+      final validPrintedOnly = SmartIdExtractor.validateSuratSehatFromText(
+        'KLINIK HARAPAN\nSURAT SEHAT\nDokter Pemeriksa',
+        options: opts,
+      );
+      expect(validPrintedOnly.isValid, isTrue);
+
+      final validLowerSehat = SmartIdExtractor.validateSuratSehatFromText(
+        'Puskesmas Depok - dinyatakan sehat untuk bekerja.',
+        options: opts,
+      );
+      expect(validLowerSehat.isValid, isTrue);
+
+      // Too short / no readable text
+      final emptyResult = SmartIdExtractor.validateSuratSehatFromText(
+        'sehat',
+        options: opts,
+      );
+      expect(emptyResult.isValid, isFalse);
+
+      // Has text but lacks "sehat" / "surat sehat"
+      final receiptResult = SmartIdExtractor.validateSuratSehatFromText(
+        'INDOMARET BELANJA HARIAN TOTAL RP 25.000 TERIMA KASIH',
+        options: opts,
+      );
+      expect(receiptResult.isValid, isFalse);
+      expect(receiptResult.missingRequirements.first, contains('Sehat'));
+
+      // Rejects Kartu Keluarga / SIM / KTP
+      final kkResult = SmartIdExtractor.validateSuratSehatFromText(
+        'REPUBLIK INDONESIA KARTU KELUARGA KECAMATAN SEHAT',
+        options: opts,
+      );
+      expect(kkResult.isValid, isFalse);
+    });
   });
 }
 

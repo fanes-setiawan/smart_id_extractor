@@ -1010,26 +1010,12 @@ class DocumentCropper {
   /// (`Nama Lengkap` + `NIK` column) upscaled for MLKit's native resolution so
   /// tiny 5-9px digits inside dense A4 tables become crisp 25-50px characters.
   static Future<List<File>> createZoomedKkTableBands(File imageFile) async {
-    final List<File> outFiles = [];
-    try {
-      var decoded = await img.decodeImageFile(imageFile.absolute.path);
-      if (decoded == null) return outFiles;
-      decoded = img.bakeOrientation(decoded);
-
-      final int w = decoded.width;
-      final int h = decoded.height;
-      if (w < 200 || h < 150) return outFiles;
-
-      // Normalize (leftFrac, topFrac, widthFrac, heightFrac, outWidth, useGrayContrast)
-      final bands = <({
-        double x,
-        double y,
-        double bw,
-        double bh,
-        int targetW,
-        bool grayscaleContrast,
-        String tag,
-      })>[
+    return _generateZoomedBands(
+      imageFile,
+      prefix: 'kk_band',
+      minWidth: 200,
+      minHeight: 150,
+      bands: const [
         // Band 1: Nama Lengkap + NIK combined (left half, upper table rows 1..10)
         (
           x: 0.00,
@@ -1038,6 +1024,7 @@ class DocumentCropper {
           bh: 0.44,
           targetW: 1800,
           grayscaleContrast: false,
+          contrast: 118,
           tag: 'nama_nik',
         ),
         // Band 2: Tight zoom on NIK column (color enhanced, preserves thin strokes)
@@ -1048,6 +1035,7 @@ class DocumentCropper {
           bh: 0.39,
           targetW: 1500,
           grayscaleContrast: false,
+          contrast: 118,
           tag: 'nik_col_color',
         ),
         // Band 3: Tight zoom on NIK column (grayscale + boosted contrast for faint ink)
@@ -1058,9 +1046,101 @@ class DocumentCropper {
           bh: 0.39,
           targetW: 1500,
           grayscaleContrast: true,
+          contrast: 132,
           tag: 'nik_col_gray',
         ),
-      ];
+      ],
+    );
+  }
+
+  /// Extracts zoomed-in horizontal & text-column bands from a landscape ID-1 KTP
+  /// card image so small fields (Nama, TTL, Alamat, RT/RW, Kel/Desa, Kecamatan,
+  /// Pekerjaan, etc.) become crisp high-resolution text without right-side glare.
+  static Future<List<File>> createZoomedKtpBands(File imageFile) async {
+    return _generateZoomedBands(
+      imageFile,
+      prefix: 'ktp_band',
+      minWidth: 200,
+      minHeight: 120,
+      requireLandscapeCard: true,
+      bands: const [
+        // Band 1: Full left text column (removes right photo/hologram glare)
+        (
+          x: 0.00,
+          y: 0.00,
+          bw: 0.74,
+          bh: 1.00,
+          targetW: 1800,
+          grayscaleContrast: false,
+          contrast: 118,
+          tag: 'text_col',
+        ),
+        // Band 2: Upper header, NIK, Nama, Tempat/Tgl Lahir, Jenis Kelamin
+        (
+          x: 0.00,
+          y: 0.00,
+          bw: 0.76,
+          bh: 0.56,
+          targetW: 1800,
+          grayscaleContrast: false,
+          contrast: 122,
+          tag: 'upper',
+        ),
+        // Band 3: Alamat, RT/RW, Kel/Desa, Kecamatan, Agama, Status, Pekerjaan, WNI
+        (
+          x: 0.00,
+          y: 0.36,
+          bw: 0.74,
+          bh: 0.64,
+          targetW: 1800,
+          grayscaleContrast: false,
+          contrast: 124,
+          tag: 'lower',
+        ),
+        // Band 4: High-contrast grayscale rescue for faded or low-light e-KTP ink
+        (
+          x: 0.00,
+          y: 0.00,
+          bw: 0.75,
+          bh: 1.00,
+          targetW: 1900,
+          grayscaleContrast: true,
+          contrast: 132,
+          tag: 'gray_enh',
+        ),
+      ],
+    );
+  }
+
+  static Future<List<File>> _generateZoomedBands(
+    File imageFile, {
+    required String prefix,
+    required int minWidth,
+    required int minHeight,
+    bool requireLandscapeCard = false,
+    required List<
+        ({
+          double x,
+          double y,
+          double bw,
+          double bh,
+          int targetW,
+          bool grayscaleContrast,
+          num contrast,
+          String tag,
+        })>
+    bands,
+  }) async {
+    final List<File> outFiles = [];
+    try {
+      var decoded = await img.decodeImageFile(imageFile.absolute.path);
+      if (decoded == null) return outFiles;
+      decoded = img.bakeOrientation(decoded);
+
+      final int w = decoded.width;
+      final int h = decoded.height;
+      if (w < minWidth || h < minHeight) return outFiles;
+      if (requireLandscapeCard && w < h * 1.15) return outFiles;
 
       final stamp = DateTime.now().microsecondsSinceEpoch;
       for (final b in bands) {
@@ -1085,13 +1165,12 @@ class DocumentCropper {
 
         if (b.grayscaleContrast) {
           slice = img.grayscale(slice);
-          slice = img.contrast(slice, contrast: 132);
-        } else {
-          slice = img.contrast(slice, contrast: 118);
         }
+        slice = img.contrast(slice, contrast: b.contrast);
 
         final encoded = img.encodeJpg(slice, quality: 96);
-        final f = File('${Directory.systemTemp.path}/kk_band_${b.tag}_$stamp.jpg');
+        final f =
+            File('${Directory.systemTemp.path}/${prefix}_${b.tag}_$stamp.jpg');
         await f.writeAsBytes(encoded);
         outFiles.add(f);
       }

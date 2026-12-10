@@ -27,6 +27,13 @@ class SuratSehatValidationOptions extends Equatable {
   /// Additional custom keywords specified by the library user.
   final List<String> customKeywords;
 
+  /// When true, relaxes strict form/header checks and validates that:
+  /// 1) readable text is present (>= 10 non-whitespace chars),
+  /// 2) the text contains "sehat" or "surat sehat" (case-insensitive),
+  /// 3) it is not an unrelated ID document (KTP / KK / SIM),
+  /// without requiring patient name matching (friendly to handwritten forms).
+  final bool simpleKeywordMode;
+
   const SuratSehatValidationOptions({
     this.requireHeader = true,
     this.requireDokter = false,
@@ -34,6 +41,7 @@ class SuratSehatValidationOptions extends Equatable {
     this.requirePemeriksaanFisik = false,
     this.minKeywordMatches = 2,
     this.customKeywords = const [],
+    this.simpleKeywordMode = false,
   });
 
   @override
@@ -44,6 +52,7 @@ class SuratSehatValidationOptions extends Equatable {
         requirePemeriksaanFisik,
         minKeywordMatches,
         customKeywords,
+        simpleKeywordMode,
       ];
 }
 

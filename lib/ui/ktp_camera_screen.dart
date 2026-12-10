@@ -48,6 +48,9 @@ class KtpCameraScreen extends StatefulWidget {
   /// Optional callback when user taps "Isi Manual".
   final VoidCallback? onManualInput;
 
+  /// Optional callback invoked when OCR succeeds instead of popping the route.
+  final ValueChanged<KtpCameraResult>? onSuccess;
+
   const KtpCameraScreen({
     super.key,
     this.autoCapture = true,
@@ -58,6 +61,7 @@ class KtpCameraScreen extends StatefulWidget {
     this.enableGallery = true,
     this.loadingColor = const Color(0xFFF59E0B),
     this.onManualInput,
+    this.onSuccess,
   });
 
   @override
@@ -250,54 +254,16 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
     }
   }
 
-  bool _needsSupplementalPass(KtpModel m) {
-    return !m.isDukcapilReady ||
-        m.confidenceScore < 0.85 ||
-        m.rt == null ||
-        m.rw == null ||
-        m.city == null ||
-        m.district == null ||
-        m.subDistrict == null ||
-        m.address == null ||
-        m.nationality == null ||
-        m.religion == null ||
-        m.occupation == null ||
-        m.marital == null ||
-        m.placeBirth == null;
-  }
-
   Future<KtpModel> _extractWithFallback({
     required File primaryImage,
     File? secondaryImage,
     required File originalImage,
-  }) async {
-    final List<KtpModel> candidates = [];
-    final Set<String> seenPaths = {};
-
-    Future<KtpModel> addPass(File file) async {
-      if (!seenPaths.add(file.path)) return candidates.last;
-      final result = await KtpExtractor.extractKtp(file);
-      candidates.add(result);
-      return result;
-    }
-
-    final originalModel = await addPass(originalImage);
-    if (!_needsSupplementalPass(originalModel)) {
-      return originalModel;
-    }
-
-    final primaryModel = await addPass(primaryImage);
-    var merged = KtpExtractor.pickBestAndMerge(candidates);
-    if (!_needsSupplementalPass(merged) && !_needsSupplementalPass(primaryModel)) {
-      return merged;
-    }
-
-    if (secondaryImage != null) {
-      await addPass(secondaryImage);
-      merged = KtpExtractor.pickBestAndMerge(candidates);
-    }
-
-    return merged;
+  }) {
+    return KtpExtractor.extractKtpWithZoomFallback(
+      primaryImage: primaryImage,
+      secondaryImage: secondaryImage,
+      originalImage: originalImage,
+    );
   }
 
   void _startImageStream() {
@@ -375,8 +341,8 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
 
       final File? photoFile = await KtpExtractor.cropKtpPhotoFile(finalImage);
 
-      final bool isValid = model.nik != null && model.nik!.length == 16;
-      if (!isValid) {
+      final validation = KtpExtractor.validateKtpReadability(model);
+      if (!validation.isValid) {
         if (mounted && !_isDisposed) {
           setState(() {
             _isCapturing = false;
@@ -384,7 +350,8 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
           });
           showCustomSnackBar(
             context,
-            'Foto bukan dokumen KTP yang valid. Pastikan e-KTP di bingkai & NIK jelas.',
+            validation.errorMessage ??
+                'Foto KTP Anda kurang jelas sehingga teks tidak terbaca utuh. Ulangi dengan cahaya terang & fokus.',
           );
           if (widget.autoCapture &&
               _controller != null &&
@@ -397,11 +364,16 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
       }
 
       if (mounted) {
-        Navigator.of(context).pop(KtpCameraResult(
+        final result = KtpCameraResult(
           model: model,
           imageFile: finalImage,
           photoFile: photoFile,
-        ));
+        );
+        if (widget.onSuccess != null) {
+          widget.onSuccess!(result);
+        } else {
+          Navigator.of(context).pop(result);
+        }
       }
     } catch (e) {
       if (mounted && !_isDisposed) {
@@ -478,8 +450,8 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
 
       final File? photoFile = await KtpExtractor.cropKtpPhotoFile(finalImage);
 
-      final bool isValid = model.nik != null && model.nik!.length == 16;
-      if (!isValid) {
+      final validation = KtpExtractor.validateKtpReadability(model);
+      if (!validation.isValid) {
         if (mounted && !_isDisposed) {
           setState(() {
             _isCapturing = false;
@@ -487,7 +459,8 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
           });
           showCustomSnackBar(
             context,
-            'Foto bukan dokumen e-KTP yang valid. Pastikan e-KTP di bingkai & NIK jelas.',
+            validation.errorMessage ??
+                'Foto KTP Anda kurang jelas sehingga teks tidak terbaca utuh. Ulangi dengan cahaya terang & fokus.',
           );
           if (widget.autoCapture &&
               _controller != null &&
@@ -500,11 +473,16 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
       }
 
       if (mounted) {
-        Navigator.of(context).pop(KtpCameraResult(
+        final result = KtpCameraResult(
           model: model,
           imageFile: finalImage,
           photoFile: photoFile,
-        ));
+        );
+        if (widget.onSuccess != null) {
+          widget.onSuccess!(result);
+        } else {
+          Navigator.of(context).pop(result);
+        }
       }
     } catch (e) {
       if (mounted && !_isDisposed) {

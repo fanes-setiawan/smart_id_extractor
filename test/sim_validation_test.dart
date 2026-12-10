@@ -280,5 +280,85 @@ METRO JAYA
       expect(noneExpected.isValid, isTrue);
       expect(noneExpected.isGolonganMatch, isNull);
     });
+
+    test('Validates SIM holder name matching KTP across classic and Smart SIM layouts', () {
+      const smartSim = '''
+INDONESIA
+SURAT IZIN MENGEMUDI
+DRIVING LICENSE
+C
+3403071401030001
+1. NAMA / NAME
+FANES SETIAWAN
+2. TEMPAT, TGL LAHIR / PLACE, DATE OF BIRTH
+GUNUNGKIDUL, 14-01-2003
+3. GOL. DARAH
+B
+PRIA
+4. BLEKONANG II TEPUS
+BERLAKU S/D / EXPIRES
+14-01-2029
+''';
+      final validMatch = SmartIdExtractor.validateSimFromText(
+        smartSim,
+        options: const SimValidationOptions(
+          requireHeader: true,
+          requireGolongan: true,
+          expectedGolongan: 'C',
+          expectedName: 'FANES SETIAWAN',
+        ),
+      );
+      expect(validMatch.isValid, isTrue);
+      expect(validMatch.golongan, 'C');
+      expect(validMatch.nama, 'FANES SETIAWAN');
+      expect(validMatch.isGolonganMatch, isTrue);
+      expect(validMatch.isNameMatch, isTrue);
+
+      // Ignores standalone blood type "B" trap right under "GOL. DARAH"
+      const bloodTrapSimA = '''
+SURAT IZIN MENGEMUDI
+DRIVING LICENSE
+A
+1127-6312-000091
+1. REFDI ANDRI
+2. BUKIT TINGGI, 17-12-1963
+3. GOL. DARAH
+B
+PRIA
+4. KOMP. POLRI PENGADEGAN
+BERLAKU S/D 15-07-2024
+''';
+      final spacingRescue = SmartIdExtractor.validateSimFromText(
+        bloodTrapSimA,
+        options: const SimValidationOptions(
+          requireHeader: true,
+          requireGolongan: true,
+          expectedGolongan: 'A',
+          expectedName: 'REFDIANDRI',
+        ),
+      );
+      expect(spacingRescue.isValid, isTrue);
+      expect(spacingRescue.golongan, 'A');
+      expect(spacingRescue.isGolonganMatch, isTrue);
+      expect(spacingRescue.isNameMatch, isTrue);
+    });
+
+    test('Rejects SIM when holder name differs from KTP even if SIM class matches', () {
+      final mismatchName = SmartIdExtractor.validateSimFromText(
+        validSimText,
+        options: const SimValidationOptions(
+          requireHeader: true,
+          requireGolongan: true,
+          expectedGolongan: 'A',
+          expectedName: 'ANDI WIJAYA',
+        ),
+      );
+      expect(mismatchName.isValid, isFalse);
+      expect(mismatchName.golongan, 'A');
+      expect(mismatchName.nama, 'BUDI SANTOSO');
+      expect(mismatchName.isGolonganMatch, isTrue);
+      expect(mismatchName.isNameMatch, isFalse);
+      expect(mismatchName.failureReason, contains('Nama pada SIM'));
+    });
   });
 }

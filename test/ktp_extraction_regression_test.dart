@@ -1,9 +1,12 @@
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:image/image.dart' as img;
 import 'package:smart_id_extractor/smart_id_extractor.dart';
+import 'package:smart_id_extractor/utils/document_cropper.dart';
 
 TextLine _line(
   String text, {
@@ -287,6 +290,163 @@ void main() {
       expect(result.rt, '001');
       expect(result.rw, '007');
       expect(result.isDukcapilReady, isTrue);
+    });
+
+    test('Heals QL LAHIRP prefix and recovers clipped District initial from Sub-District', () {
+      final recognized = _buildRecognized([
+        _line('PROVINSI DAERAH ISTIMEWA YOGYAKARTA', left: 180, top: 20),
+        _line('KABUPATEN GUNUNGKIDUL', left: 260, top: 50),
+        _line('NIK', left: 40, top: 90, width: 80),
+        _line('3403071401030001', left: 240, top: 90),
+        _line('Nama', left: 40, top: 125, width: 80),
+        _line('FANES SETIAWAN', left: 240, top: 125),
+        _line('Tempat/Tgl Lahir', left: 40, top: 155, width: 150),
+        _line('QL LAHIRPGUNUNGKIDUL, 14-01-2003', left: 240, top: 155),
+        _line('Jenis Kelamin', left: 40, top: 185, width: 130),
+        _line('LAKI-LAKI', left: 240, top: 185),
+        _line('Alamat', left: 40, top: 215, width: 100),
+        _line('BLEKONANG II', left: 240, top: 215),
+        _line('RT/RW', left: 60, top: 245, width: 90),
+        _line('001/007', left: 240, top: 245),
+        _line('Kel/Desa', left: 60, top: 275, width: 100),
+        _line('TEPUS', left: 240, top: 275),
+        _line('Kecamatan', left: 60, top: 305, width: 110),
+        _line('EPUS', left: 240, top: 305),
+      ]);
+
+      final model = KtpExtractor.extractFromOcr(recognized);
+
+      expect(model.placeBirth, 'GUNUNGKIDUL');
+      expect(model.district, 'TEPUS');
+      expect(model.subDistrict, 'TEPUS');
+    });
+
+    test('validateKtpReadability strictly rejects blurry/incomplete KTP with clear messages', () {
+      const nonKtp = KtpModel(rawText: 'Halo dunia');
+      final resNonKtp = KtpExtractor.validateKtpReadability(nonKtp);
+      expect(resNonKtp.isValid, isFalse);
+      expect(resNonKtp.errorMessage, contains('bukan e-KTP valid'));
+
+      const badNik = KtpModel(
+        nik: '9999000000000000',
+        rawText: 'PROVINSI\nNIK 9999000000000000',
+      );
+      final resBadNik = KtpExtractor.validateKtpReadability(badNik);
+      expect(resBadNik.isValid, isFalse);
+      expect(resBadNik.errorMessage, contains('kurang jelas terbaca'));
+
+      const partialMissing = KtpModel(
+        nik: '3403071401030001',
+        name: 'FANES SETIAWAN',
+        placeBirth: 'GUNUNGKIDUL',
+        birthDay: '14-01-2003',
+        gender: 'LAKI-LAKI',
+        address: 'BLEKONANG II',
+        rt: '001',
+        rw: null,
+        subDistrict: 'TEPUS',
+        district: null,
+        province: 'DAERAH ISTIMEWA YOGYAKARTA',
+        city: 'KABUPATEN GUNUNGKIDUL',
+        religion: 'ISLAM',
+        marital: 'BELUM KAWIN',
+        occupation: 'PELAJAR/MAHASISWA',
+        nationality: 'WNI',
+        validUntil: 'SEUMUR HIDUP',
+        confidenceScore: 0.90,
+        isDukcapilReady: true,
+        rawText: 'PROVINSI DAERAH ISTIMEWA YOGYAKARTA\nNIK 3403071401030001\nNama FANES SETIAWAN',
+      );
+      final resPartial = KtpExtractor.validateKtpReadability(partialMissing);
+      expect(resPartial.isValid, isFalse);
+      expect(resPartial.unreadableFields, equals(['RT/RW', 'Kecamatan']));
+      expect(resPartial.errorMessage, contains('RT/RW, Kecamatan'));
+
+      // Missing Nama with expectedName reports unreadable Nama rather than mismatch
+      const unreadableName = KtpModel(
+        nik: '3403071401030001',
+        name: null,
+        birthDay: '14-01-2003',
+        gender: 'LAKI-LAKI',
+        confidenceScore: 0.65,
+        isDukcapilReady: false,
+        rawText: 'PROVINSI DAERAH ISTIMEWA YOGYAKARTA\nNIK 3403071401030001',
+      );
+      final resUnreadableName = KtpExtractor.validateKtpReadability(
+        unreadableName,
+        options: const KtpValidationOptions(
+          expectedNik: '3403071401030001',
+          expectedName: 'FANES SETIAWAN',
+        ),
+      );
+      expect(resUnreadableName.isValid, isFalse);
+      expect(resUnreadableName.errorMessage, contains('Nama tidak terbaca'));
+
+      // Complete & clear KTP passes strict validation
+      const completeKtp = KtpModel(
+        nik: '3403071401030001',
+        name: 'FANES SETIAWAN',
+        placeBirth: 'GUNUNGKIDUL',
+        birthDay: '14-01-2003',
+        gender: 'LAKI-LAKI',
+        address: 'BLEKONANG II',
+        rt: '001',
+        rw: '007',
+        subDistrict: 'TEPUS',
+        district: 'TEPUS',
+        province: 'DAERAH ISTIMEWA YOGYAKARTA',
+        city: 'KABUPATEN GUNUNGKIDUL',
+        religion: 'ISLAM',
+        marital: 'BELUM KAWIN',
+        occupation: 'PELAJAR/MAHASISWA',
+        nationality: 'WNI',
+        validUntil: 'SEUMUR HIDUP',
+        confidenceScore: 1.0,
+        isDukcapilReady: true,
+        rawText: 'PROVINSI DAERAH ISTIMEWA YOGYAKARTA\nNIK 3403071401030001\nNama FANES SETIAWAN',
+      );
+      final resValid = KtpExtractor.validateKtpReadability(
+        completeKtp,
+        options: const KtpValidationOptions(
+          expectedNik: '3403071401030001',
+          expectedName: 'FANES SETIAWAN',
+        ),
+      );
+      expect(resValid.isValid, isTrue);
+      expect(resValid.errorMessage, isNull);
+    });
+
+    test('DocumentCropper.createZoomedKtpBands generates 4 zoomed bands for landscape KTP and skips portrait', () async {
+      final landscapeImg = img.Image(width: 950, height: 600);
+      final landscapeFile = File(
+        '${Directory.systemTemp.path}/test_ktp_landscape_${DateTime.now().microsecondsSinceEpoch}.jpg',
+      );
+      await landscapeFile.writeAsBytes(img.encodeJpg(landscapeImg));
+
+      final portraitImg = img.Image(width: 600, height: 950);
+      final portraitFile = File(
+        '${Directory.systemTemp.path}/test_ktp_portrait_${DateTime.now().microsecondsSinceEpoch}.jpg',
+      );
+      await portraitFile.writeAsBytes(img.encodeJpg(portraitImg));
+
+      final landscapeBands =
+          await DocumentCropper.createZoomedKtpBands(landscapeFile);
+      final portraitBands =
+          await DocumentCropper.createZoomedKtpBands(portraitFile);
+
+      try {
+        expect(landscapeBands.length, 4);
+        for (final f in landscapeBands) {
+          expect(await f.exists(), isTrue);
+        }
+        expect(portraitBands, isEmpty);
+      } finally {
+        for (final f in [landscapeFile, portraitFile, ...landscapeBands, ...portraitBands]) {
+          if (await f.exists()) {
+            await f.delete();
+          }
+        }
+      }
     });
   });
 }

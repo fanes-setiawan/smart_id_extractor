@@ -121,7 +121,9 @@ class SmartDocumentCameraScreen extends StatefulWidget {
     this.guidanceTips,
     this.ktpOptions = const KtpValidationOptions(),
     this.kkOptions = const KartuKeluargaValidationOptions(),
-    this.suratSehatOptions = const SuratSehatValidationOptions(),
+    this.suratSehatOptions = const SuratSehatValidationOptions(
+      simpleKeywordMode: true,
+    ),
     this.simOptions = const SimValidationOptions(),
     this.accentColor = const Color(0xFFFD990F),
     this.snackBarIcon,
@@ -513,31 +515,10 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
   }
 
   String? _validateKtpConstraints(KtpModel model) {
-    if (model.nik == null) {
-      return 'Foto bukan dokumen e-KTP valid. Pastikan e-KTP di dalam bingkai & NIK jelas.';
-    }
-    if (model.nik!.length != 16) {
-      return 'Format NIK e-KTP tidak valid (harus 16 digit).';
-    }
-
-    final expectedNik = normalizeDigits16(widget.ktpOptions.expectedNik);
-    if (expectedNik != null && model.nik != expectedNik) {
-      return 'NIK e-KTP (${model.nik}) tidak sesuai dengan NIK saat registrasi.';
-    }
-
-    final expectedName = widget.ktpOptions.expectedName?.trim();
-    if (expectedName != null && expectedName.isNotEmpty) {
-      final hasMatchedName = matchesNameInDocument(
-        expectedName,
-        model.rawText ?? '',
-        additionalCandidates: [model.name],
-        allowAbbreviationAndTitles: expectedNik != null && model.nik == expectedNik,
-      );
-      if (!hasMatchedName) {
-        return 'Nama pada e-KTP tidak sesuai dengan nama pendaftaran Anda.';
-      }
-    }
-    return null;
+    return KtpExtractor.validateKtpReadability(
+      model,
+      options: widget.ktpOptions,
+    ).errorMessage;
   }
 
   Future<SmartDocumentResult> _processKtp(File imageFile) async {
@@ -545,26 +526,13 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
     final File? croppedFile = await KtpExtractor.cropImageForKtp(imageFile);
     final File finalImage = croppedFile ?? imageFile;
 
-    // 2. Extract KTP Model
-    var ktpModel = await KtpExtractor.extractKtp(finalImage);
-    String? errorMessage = _validateKtpConstraints(ktpModel);
-
-    // Fallback to original image if cropped image failed validation (e.g. clipped NIK/Name edge)
-    if (errorMessage != null && croppedFile != null) {
-      final fallback = await KtpExtractor.extractKtp(imageFile);
-      final merged = KtpExtractor.pickBestAndMerge([fallback, ktpModel]);
-      final mergedError = _validateKtpConstraints(merged);
-      if (mergedError == null) {
-        ktpModel = merged;
-        errorMessage = null;
-      } else if (_validateKtpConstraints(fallback) == null) {
-        ktpModel = fallback;
-        errorMessage = null;
-      } else if (ktpModel.nik == null && fallback.nik != null) {
-        ktpModel = fallback;
-        errorMessage = _validateKtpConstraints(fallback);
-      }
-    }
+    // 2. Extract KTP Model with automatic zoomed-band & contrast fallback
+    final ktpModel = await KtpExtractor.extractKtpWithZoomFallback(
+      primaryImage: finalImage,
+      originalImage: imageFile,
+      options: widget.ktpOptions,
+    );
+    final String? errorMessage = _validateKtpConstraints(ktpModel);
 
     // 3. Extract Pasfoto
     final File? photoFile = await KtpExtractor.cropKtpPhotoFile(finalImage);
@@ -582,21 +550,42 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
     );
   }
 
+  int _simValidationRank(SimValidationResult r) {
+    if (r.isValid) return 1000;
+    int score = 0;
+    if (r.hasHeader) score += 100;
+    if (r.hasGolongan) score += 80;
+    if (r.isGolonganMatch == true) score += 70;
+    if (r.isNameMatch == true) score += 60;
+    if (r.nama != null) score += 30;
+    if (r.hasNomorSim) score += 20;
+    score += r.matchedKeywordsCount * 5;
+    return score;
+  }
+
+  SimValidationResult _pickBetterSimValidation(
+    SimValidationResult a,
+    SimValidationResult b,
+  ) {
+    return _simValidationRank(b) > _simValidationRank(a) ? b : a;
+  }
+
   Future<SmartDocumentResult> _processSim(File imageFile) async {
+    final List<File> tempFilesToCleanup = [];
     // 1. Crop ID-1 standard card
     final File? croppedFile = await DocumentCropper.cropDocument(
       imageFile,
       SmartDocumentType.sim,
     );
-    final File finalImage = croppedFile ?? imageFile;
+    File finalImage = croppedFile ?? imageFile;
 
-    // 2. OCR Text Recognition & SIM Validation
+    // 2. OCR Text Recognition & SIM Validation (multi-pass for glossy/hologram SIMs)
     final textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
     try {
       final inputImage = InputImage.fromFile(finalImage);
       final RecognizedText recognizedText =
           await textRecognizer.processImage(inputImage);
-      final String rawText = recognizedText.text;
+      String rawText = recognizedText.text;
 
       var validation = SimExtractorHelper.validateFromText(
         rawText,
@@ -604,7 +593,7 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
         recognizedText: recognizedText,
       );
 
-      // Fallback ke full image jika crop terlalu ketat
+      // Pass 2: Fallback ke full image jika crop terlalu ketat
       if (!validation.isValid && croppedFile != null) {
         final origInput = InputImage.fromFile(imageFile);
         final origRecognized = await textRecognizer.processImage(origInput);
@@ -613,8 +602,67 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
           options: widget.simOptions,
           recognizedText: origRecognized,
         );
-        if (origValidation.isValid) {
-          validation = origValidation;
+        final picked = _pickBetterSimValidation(validation, origValidation);
+        if (!identical(picked, validation)) {
+          validation = picked;
+          rawText = origRecognized.text;
+        }
+      }
+
+      // Pass 3: Enhanced contrast grayscale OCR retry for hologram/glare SIM cards
+      if (!validation.isValid) {
+        final File? enhancedOcrFile =
+            await DocumentCropper.createEnhancedOcrCopy(finalImage);
+        if (enhancedOcrFile != null) {
+          tempFilesToCleanup.add(enhancedOcrFile);
+          final enhInput = InputImage.fromFile(enhancedOcrFile);
+          final enhRecognized = await textRecognizer.processImage(enhInput);
+          final enhValidation = SimExtractorHelper.validateFromText(
+            enhRecognized.text,
+            options: widget.simOptions,
+            recognizedText: enhRecognized,
+          );
+          final picked = _pickBetterSimValidation(validation, enhValidation);
+          if (!identical(picked, validation)) {
+            validation = picked;
+            rawText = enhRecognized.text;
+          }
+        }
+      }
+
+      // Pass 4: Orientation rescue (90 / 270 deg) for sideways gallery SIM photos
+      if (!validation.isValid && !validation.hasHeader) {
+        for (final angle in const [90, 270]) {
+          final File? rotatedFile =
+              await DocumentCropper.createRotatedCopy(imageFile, angle);
+          if (rotatedFile == null) continue;
+          tempFilesToCleanup.add(rotatedFile);
+
+          final File? rotatedCrop = await DocumentCropper.cropDocument(
+            rotatedFile,
+            SmartDocumentType.sim,
+          );
+          final File candidateImage = rotatedCrop ?? rotatedFile;
+          final rotRecognized = await textRecognizer
+              .processImage(InputImage.fromFile(candidateImage));
+          final rotValidation = SimExtractorHelper.validateFromText(
+            rotRecognized.text,
+            options: widget.simOptions,
+            recognizedText: rotRecognized,
+          );
+          if (rotValidation.isValid) {
+            validation = rotValidation;
+            rawText = rotRecognized.text;
+            finalImage = candidateImage;
+            tempFilesToCleanup.remove(candidateImage);
+            break;
+          } else {
+            final picked = _pickBetterSimValidation(validation, rotValidation);
+            if (!identical(picked, validation)) {
+              validation = picked;
+              rawText = rotRecognized.text;
+            }
+          }
         }
       }
 
@@ -634,6 +682,13 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
       );
     } finally {
       textRecognizer.close();
+      for (final tmp in tempFilesToCleanup) {
+        try {
+          if (await tmp.exists()) {
+            await tmp.delete();
+          }
+        } catch (_) {}
+      }
     }
   }
 
@@ -808,15 +863,6 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
         }
       }
 
-      debugPrint(
-        '[KK_OCR] expectedKk=${widget.kkOptions.expectedNomorKk} '
-        'expectedNik=${widget.kkOptions.expectedNik} '
-        'expectedName=${widget.kkOptions.expectedName} -> '
-        'detectedKk=${validation.nomorKk} valid=${validation.isValid} '
-        'kkMatch=${validation.isNomorKkMatch} nikFound=${validation.isNikPresent} '
-        'nameFound=${validation.isNamePresent}',
-      );
-
       final String? errorMsg = validation.isValid
           ? null
           : (validation.missingRequirements.isNotEmpty
@@ -845,55 +891,118 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
   }
 
   Future<SmartDocumentResult> _processSuratSehat(File imageFile) async {
+    final List<File> tempFilesToCleanup = [];
     // 1. Crop & deskew Surat Sehat agar rapi, lurus, dan teks terbaca jelas
     final File? croppedFile = await DocumentCropper.cropDocument(
       imageFile,
       SmartDocumentType.suratSehat,
     );
-    final File finalImage = croppedFile ?? imageFile;
+    File finalImage = croppedFile ?? imageFile;
 
     final textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
     try {
       final inputImage = InputImage.fromFile(finalImage);
       final RecognizedText recognizedText =
           await textRecognizer.processImage(inputImage);
-      final String rawText = recognizedText.text;
+      String rawText = recognizedText.text;
 
-      // Cukup pastikan ada teks dokumen yang terdeteksi (tidak perlu kriteria ketat)
-      final String cleanTrimmedText = rawText.replaceAll(RegExp(r'\s+'), ' ').trim();
-      final bool hasAnyText = cleanTrimmedText.length >= 10;
-
-      // Parse structured data if available
-      final SuratSehatModel parsedModel = SuratSehatExtractorHelper.parseFromText(rawText);
-
-      final SuratSehatValidationResult validation = SuratSehatValidationResult(
-        isValid: hasAnyText,
-        confidence: hasAnyText ? 1.0 : 0.0,
-        hasHeader: true,
-        hasDokter: parsedModel.namaDokter != null,
-        hasFaskes: parsedModel.namaFaskes != null,
-        hasPemeriksaanFisik: parsedModel.tekananDarah != null || parsedModel.beratBadan != null,
-        matchedKeywordCount: cleanTrimmedText.length,
-        matchedKeywords: const [],
-        missingRequirements: hasAnyText ? const [] : const ['Teks pada dokumen Surat Sehat tidak terdeteksi. Pastikan foto tidak blur.'],
-        data: parsedModel,
+      var validation = SuratSehatExtractorHelper.validateFromText(
+        rawText,
+        options: widget.suratSehatOptions,
+        recognizedText: recognizedText,
       );
 
-      final String? errorMsg = hasAnyText
+      // Pass 2: Fallback ke original image jika crop terlalu ketat
+      if (!validation.isValid && croppedFile != null) {
+        final origRecognized =
+            await textRecognizer.processImage(InputImage.fromFile(imageFile));
+        final origValidation = SuratSehatExtractorHelper.validateFromText(
+          origRecognized.text,
+          options: widget.suratSehatOptions,
+          recognizedText: origRecognized,
+        );
+        if (origValidation.isValid ||
+            (origRecognized.text.trim().length > rawText.trim().length &&
+                !validation.hasHeader)) {
+          validation = origValidation;
+          rawText = origRecognized.text;
+        }
+      }
+
+      // Pass 3: Enhanced contrast OCR retry jika teks redup/tipis
+      if (!validation.isValid) {
+        final File? enhFile =
+            await DocumentCropper.createEnhancedOcrCopy(finalImage);
+        if (enhFile != null) {
+          tempFilesToCleanup.add(enhFile);
+          final enhRecognized =
+              await textRecognizer.processImage(InputImage.fromFile(enhFile));
+          final enhValidation = SuratSehatExtractorHelper.validateFromText(
+            enhRecognized.text,
+            options: widget.suratSehatOptions,
+            recognizedText: enhRecognized,
+          );
+          if (enhValidation.isValid) {
+            validation = enhValidation;
+            rawText = enhRecognized.text;
+          }
+        }
+      }
+
+      // Pass 4: Auto-rotation 90/270 deg jika foto miring dari galeri
+      if (!validation.isValid) {
+        for (final angle in const [90, 270]) {
+          final File? rotatedFile =
+              await DocumentCropper.createRotatedCopy(imageFile, angle);
+          if (rotatedFile == null) continue;
+          tempFilesToCleanup.add(rotatedFile);
+
+          final File? rotatedCrop = await DocumentCropper.cropDocument(
+            rotatedFile,
+            SmartDocumentType.suratSehat,
+          );
+          final File candidateImage = rotatedCrop ?? rotatedFile;
+          final rotRecognized = await textRecognizer
+              .processImage(InputImage.fromFile(candidateImage));
+          final rotValidation = SuratSehatExtractorHelper.validateFromText(
+            rotRecognized.text,
+            options: widget.suratSehatOptions,
+            recognizedText: rotRecognized,
+          );
+          if (rotValidation.isValid) {
+            validation = rotValidation;
+            rawText = rotRecognized.text;
+            finalImage = candidateImage;
+            tempFilesToCleanup.remove(candidateImage);
+            break;
+          }
+        }
+      }
+
+      final String? errorMsg = validation.isValid
           ? null
-          : 'Teks pada dokumen Surat Sehat tidak terdeteksi. Pastikan foto tidak blur.';
+          : (validation.missingRequirements.isNotEmpty
+              ? validation.missingRequirements.first
+              : 'Dokumen tidak mengandung keterangan "Sehat" atau "Surat Sehat".');
 
       return SmartDocumentResult(
         documentType: SmartDocumentType.suratSehat,
         imageFile: finalImage,
-        isValid: hasAnyText,
+        isValid: validation.isValid,
         rawText: rawText,
-        suratSehatModel: parsedModel,
+        suratSehatModel: validation.data,
         suratSehatValidation: validation,
         errorMessage: errorMsg,
       );
     } finally {
       textRecognizer.close();
+      for (final tmp in tempFilesToCleanup) {
+        try {
+          if (await tmp.exists()) {
+            await tmp.delete();
+          }
+        } catch (_) {}
+      }
     }
   }
 
@@ -1718,23 +1827,6 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
                   height: 1.3,
                 ),
               ),
-              if (widget.onValidationHelp != null) ...[
-                SizedBox(height: 4.h),
-                GestureDetector(
-                  onTap: widget.onValidationHelp,
-                  child: Text(
-                    widget.validationHelpLabel ??
-                        'Dokumen rusak/pudar? Lihat bantuan HR/PIC →',
-                    style: TextStyle(
-                      fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 11.sp,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF0B3866),
-                      decoration: TextDecoration.underline,
-                    ),
-                  ),
-                ),
-              ],
             ],
           ],
         ),

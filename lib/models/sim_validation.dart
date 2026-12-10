@@ -24,6 +24,10 @@ class SimValidationOptions extends Equatable {
   /// card belongs to a different SIM class or if its class cannot be detected.
   final String? expectedGolongan;
 
+  /// Expected full name of the license holder matching their KTP / registered
+  /// profile name. Validation fails when the SIM name does not match.
+  final String? expectedName;
+
   /// Additional custom keywords specified by the library user.
   final List<String> customKeywords;
 
@@ -32,6 +36,7 @@ class SimValidationOptions extends Equatable {
     this.requireGolongan = false,
     this.requireNomorSim = false,
     this.expectedGolongan,
+    this.expectedName,
     this.minKeywordMatches = 2,
     this.customKeywords = const [],
   });
@@ -42,6 +47,7 @@ class SimValidationOptions extends Equatable {
         requireGolongan,
         requireNomorSim,
         expectedGolongan,
+        expectedName,
         minKeywordMatches,
         customKeywords,
       ];
@@ -76,6 +82,15 @@ class SimValidationResult extends Equatable {
   /// Detected SIM Number, if found.
   final String? nomorSim;
 
+  /// Detected SIM holder name, if found.
+  final String? nama;
+
+  /// Expected SIM holder name supplied via [SimValidationOptions.expectedName], if any.
+  final String? expectedName;
+
+  /// Whether [nama] / OCR text matches [expectedName] (null when unset).
+  final bool? isNameMatch;
+
   /// Number of matched SIM keywords.
   final int matchedKeywordsCount;
 
@@ -98,6 +113,9 @@ class SimValidationResult extends Equatable {
     this.isGolonganMatch,
     required this.hasNomorSim,
     this.nomorSim,
+    this.nama,
+    this.expectedName,
+    this.isNameMatch,
     required this.matchedKeywordsCount,
     required this.matchedKeywords,
     required this.missingRequirements,
@@ -115,6 +133,9 @@ class SimValidationResult extends Equatable {
         isGolonganMatch,
         hasNomorSim,
         nomorSim,
+        nama,
+        expectedName,
+        isNameMatch,
         matchedKeywordsCount,
         matchedKeywords,
         missingRequirements,

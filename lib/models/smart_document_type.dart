@@ -96,7 +96,7 @@ extension SmartDocumentTypeX on SmartDocumentType {
       case SmartDocumentType.sim:
         return const [
           'Pastikan seluruh fisik kartu SIM asli dalam kondisi baik berada dalam bingkai foto.',
-          'Judul SURAT IZIN MENGEMUDI dan data identitas terbaca jelas tanpa blur.',
+          'Golongan SIM dan Nama lengkap pada kartu SIM harus sesuai dengan data registrasi & e-KTP Anda.',
           'Hindari pantulan kilatan cahaya lampu pada lapisan plastik kartu SIM.',
         ];
       case SmartDocumentType.kartuKeluarga:

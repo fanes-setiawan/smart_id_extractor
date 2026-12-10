@@ -400,6 +400,31 @@ bool matchesNameInDocument(
         }
       }
     }
+
+    // Fallback: handle OCR spacing drift (e.g. "REFDIANDRI" read as "REFDI ANDRI"
+    // or "SRI UTAMI" merged into "SRIUTAMI") on consecutive tokens.
+    final expectedCompact =
+        _normalizeOcrNameLookalikes(expectedTokens.join(''));
+    if (expectedCompact.length >= 6) {
+      for (int start = 0; start < docWords.length; start++) {
+        final buf = StringBuffer();
+        final maxJoin = (expectedTokens.length + 2).clamp(2, 5);
+        for (int end = start;
+            end < docWords.length && end < start + maxJoin;
+            end++) {
+          buf.write(_normalizeOcrNameLookalikes(docWords[end]));
+          final candCompact = buf.toString();
+          if (candCompact.length > expectedCompact.length + 2) break;
+          if (candCompact.length >= expectedCompact.length - 1) {
+            if (candCompact == expectedCompact) return true;
+            if (expectedCompact.length >= 8 &&
+                _levenshtein(expectedCompact, candCompact) <= 1) {
+              return true;
+            }
+          }
+        }
+      }
+    }
   }
 
   return false;
