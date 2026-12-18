@@ -1,3 +1,26 @@
+## 1.2.0
+
+### KTP — Strict multi-pass validation
+- Added `KtpValidationOptions` and `KtpReadabilityResult` with `validateKtpReadability`, providing optional expected NIK/name cross-checks, strict field readability, and actionable Indonesian error messages.
+- Added `extractKtpWithZoomFallback`: runs OCR on the primary crop, original image, secondary image, and zoomed KTP bands (`text_col`, `upper`, `lower`, `gray_enh`), then merges the best candidates via `pickBestAndMerge`. Temporary files are cleaned up automatically.
+- Quality ranking now rewards plausible NIKs, NIK/region and NIK/birth/gender consistency, complete RT/RW, readable region fields, and overall field coverage.
+
+### Identity cross-validation
+- Added `document_identity_matcher.dart` for 16-digit NIK/KK matching (including OCR lookalike digits and tightly controlled single-digit blur rescue) and Indonesian name matching (titles, abbreviations, OCR blur).
+- KK, SIM, and KTP validation can now enforce `expectedNomorKk`, `expectedNik`, `expectedName`, and `expectedGolongan`.
+
+### Cropping & camera
+- Reworked `DocumentCropper` with perspective-quad refinement for SIM/KK/Surat Sehat, enhanced OCR copies, zoomed table bands, and 90/270 orientation rescue.
+- Added `CameraLifecycleCoordinator` to serialize camera release/open across screens and retry resolution presets safely.
+- `SmartDocumentCameraScreen` gained per-document validation options, stepper/watermark/guidance updates, submit/skip/help hooks, and multi-pass OCR fallbacks.
+- `KtpCameraScreen` uses viewport crop, text-guided card crop, pasfoto crop, zoom fallback, and configurable loading color/gallery visibility.
+
+### Document helpers & tests
+- SIM: improved golongan/nomor SIM/nama detection plus class and name cross-checking.
+- Surat Sehat: added `simpleKeywordMode` for simple or handwritten certificates.
+- KK: more resilient header/nomor KK parsing and family-member extraction.
+- Expanded regression coverage for KTP extraction, NIK validation, KK, SIM, Surat Sehat, crop geometry, and camera configuration.
+
 ## 1.1.1
 
 ### Performance & Extraction Optimizations

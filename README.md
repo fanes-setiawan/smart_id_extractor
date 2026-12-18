@@ -11,19 +11,19 @@ An intelligent, high-accuracy Flutter OCR and on-device machine learning library
 
 - 🇮🇩 **KTP Extraction**: High-accuracy OCR parsing for NIK, Name, Place/Date of Birth, Gender, Address, RT/RW, Kelurahan/Desa, Kecamatan, Religion, Marital Status, Occupation, Nationality, Province, and City.
 - 👨‍👩‍👧‍👦 **Kartu Keluarga (KK) Validation & Extraction**:
-  - Automatically identifies whether an uploaded photo or document is a valid Indonesian Family Card (Kartu Keluarga).
-  - Customizable validation rules: enforce mandatory Nomor KK (16 digits), header detection, Kepala Keluarga name, table structure, or address block.
-  - Returns structured `KartuKeluargaModel` with validation confidence score, failure reason diagnostics, and key fields.
-- 📷 **Smart Live Camera Screen**:
-  - Real-time card boundary detection with smooth flexible animated overlay frame.
-  - Customizable UI: toggle gallery picker (`enableGallery`), custom accent/loading colors (`loadingColor`), and real-time guidance text.
-  - Automatic perspective crop using on-device machine learning model.
+  - Identifies whether an uploaded photo or document is a valid Indonesian Family Card (Kartu Keluarga).
+  - Configurable rules: mandatory 16-digit Nomor KK, header, Kepala Keluarga, address, keywords, and expected NIK/name/Nomor KK cross-checks.
+  - Returns `KartuKeluargaValidationResult` with confidence, failed requirements, and an extracted `KartuKeluargaModel` (including family members).
+- 📷 **Smart KTP Camera Screen**:
+  - Flexible animated ID-1 overlay frame, tap-to-focus, flash/switch camera, and manual or gallery capture.
+  - Customizable UI: toggle gallery picker (`enableGallery`), custom accent/loading colors (`loadingColor`), and guidance text.
+  - Automatic text-guided card crop, deskew, and zoomed multi-pass OCR.
 - 👤 **Smart Face Camera (Profile Verification)**:
   - Clean head & ears silhouette guidance frame.
   - Live face detection with pose angle validation (Euler X/Y/Z) to ensure frontal alignment.
   - Automatic 1:1 square crop (720x720 px, JPEG 85%) for profile/biometric records.
 - 📄 **Multi-Document Flow Support**:
-  - Step-by-step document guidance (KTP, SIM, Surat Sehat, Paspor) with custom watermarks, status badges, and expandable guidelines.
+  - Step-by-step camera flow for KTP, SIM, Kartu Keluarga, and Surat Sehat with document-specific watermarks, status badges, and guidelines (passports are handled by the MRZ extractor).
 - 🛂 **Passport MRZ Extraction**:
   - Extracts Machine Readable Zone (MRZ - TD3 standard) data with check digit verification.
   - Extracts passport number, issuing country, nationality, surname, given names, date of birth, expiration date, and gender.
@@ -45,7 +45,7 @@ Add `smart_id_extractor` to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  smart_id_extractor: ^1.0.0
+  smart_id_extractor: ^1.2.0
 ```
 
 or run:
@@ -133,25 +133,31 @@ end
 
 ### 1. Live Camera KTP Scanner
 
-Launch the interactive scanner screen with real-time card guidance overlay and automatic cropping:
+Push `KtpCameraScreen` and await a `KtpCameraResult` (extracted model, captured image, and optional pasfoto crop). Use `onSuccess` instead of `Navigator.pop` if you want to handle the result in-place:
 
 ```dart
 import 'package:flutter/material.dart';
 import 'package:smart_id_extractor/smart_id_extractor.dart';
 
 Future<void> scanKtpWithCamera(BuildContext context) async {
-  KtpModel? ktpResult = await SmartExtractorPro.startKtpCamera(
-    context,
-    enableGalleryPicker: true,          // Allow user to select from gallery inside camera
-    loadingColor: Colors.blueAccent,    // Custom loading indicator color
+  final KtpCameraResult? result = await Navigator.of(context)
+      .push<KtpCameraResult>(
+    MaterialPageRoute(
+      builder: (_) => KtpCameraScreen(
+        enableGallery: true,
+        loadingColor: Colors.blueAccent,
+      ),
+    ),
   );
 
-  if (ktpResult != null) {
-    print('NIK: ${ktpResult.nik}');
-    print('Nama: ${ktpResult.name}');
-    print('Alamat: ${ktpResult.address}');
-    print('Provinsi: ${ktpResult.provinsi}');
-    print('Kota/Kabupaten: ${ktpResult.kabupatenKota}');
+  if (result != null) {
+    print('NIK: ${result.model.nik}');
+    print('Nama: ${result.model.name}');
+    print('Alamat: ${result.model.address}');
+    print('Provinsi: ${result.model.provinsi}');
+    print('Kota/Kabupaten: ${result.model.city}');
+    print('Gambar: ${result.imageFile.path}');
+    print('Pasfoto: ${result.photoFile?.path}');
   }
 }
 ```
@@ -184,44 +190,49 @@ Future<void> extractFromImage(File imageFile) async {
 
 ### 3. Kartu Keluarga (KK) Validation & Extraction
 
-Validate whether an uploaded document is truly an Indonesian Family Card (Kartu Keluarga) and extract its key header metadata:
+Validate an uploaded document and extract its header metadata plus family members. Use `validateKartuKeluarga` when you need the checks; `extractKartuKeluarga(file)` returns only the data model:
 
 ```dart
 import 'dart:io';
 import 'package:smart_id_extractor/smart_id_extractor.dart';
 
 Future<void> processKartuKeluarga(File imageFile) async {
-  // Define custom validation options:
   const options = KartuKeluargaValidationOptions(
-    requireNomorKk: true,         // Wajib menemukan nomor KK valid (16 digit)
-    requireHeaderTitle: true,     // Wajib ada kata "KARTU KELUARGA"
-    requireKepalaKeluarga: false, // Opsional
-    requireTableHeaders: true,    // Wajib ada kolom tabel KK (NIK, Nama, etc)
-    requireAlamat: false,         // Opsional
-    minRequiredMatches: 2,        // Minimal 2 kriteria terpenuhi
+    requireNomorKk: true,         // wajib nomor KK 16 digit
+    requireHeader: true,          // wajib kata "KARTU KELUARGA"
+    requireKepalaKeluarga: false, // opsional
+    requireAddress: false,        // opsional
+    minKeywordMatches: 3,
+    // expectedNomorKk / expectedNik / expectedName: cross-check identitas
   );
 
-  KartuKeluargaModel kkResult = await SmartExtractorPro.extractKartuKeluarga(
+  final result = await SmartExtractorPro.validateKartuKeluarga(
     imageFile,
     options: options,
   );
 
-  if (kkResult.isLikelyKartuKeluarga) {
-    print('✅ Valid Kartu Keluarga! (Confidence: ${(kkResult.confidenceScore * 100).toStringAsFixed(1)}%)');
-    print('Nomor KK: ${kkResult.nomorKk}');
-    print('Nama Kepala Keluarga: ${kkResult.namaKepalaKeluarga}');
-    print('Alamat: ${kkResult.alamat}');
-    print('RT/RW: ${kkResult.rtRw}');
-    print('Desa/Kelurahan: ${kkResult.desaKelurahan}');
-    print('Kecamatan: ${kkResult.kecamatan}');
-    print('Kabupaten/Kota: ${kkResult.kabupatenKota}');
-    print('Provinsi: ${kkResult.provinsi}');
-  } else {
-    print('❌ Dokumen bukan Kartu Keluarga yang valid.');
-    print('Alasan: ${kkResult.reasons.join(', ')}');
+  if (!result.isValid) {
+    print('❌ Bukan KK valid: ${result.missingRequirements.join(', ')}');
+    return;
   }
+
+  print('✅ KK valid (confidence: ${(result.confidence * 100).toStringAsFixed(1)}%)');
+  final kk = result.data;
+  if (kk == null) return;
+
+  print('Nomor KK: ${kk.nomorKk}');
+  print('Kepala Keluarga: ${kk.namaKepalaKeluarga}');
+  print('Alamat: ${kk.alamat}');
+  print('RT/RW: ${kk.rtRw}');
+  print('Desa/Kelurahan: ${kk.desaKelurahan}');
+  print('Kecamatan: ${kk.kecamatan}');
+  print('Kabupaten/Kota: ${kk.kabupatenKota}');
+  print('Provinsi: ${kk.provinsi}');
+  print('Jumlah anggota: ${kk.anggotaKeluarga.length}');
 }
 ```
+
+`validateKartuKeluargaFromText(rawText)` and `extractKartuKeluargaFromText(rawText)` are available for pre-existing OCR text.
 
 ---
 
@@ -236,15 +247,54 @@ import 'package:smart_id_extractor/smart_id_extractor.dart';
 Future<void> processPassport(File imageFile) async {
   PassportModel passport = await SmartExtractorPro.extractPassport(imageFile);
 
-  print('Document Number: ${passport.docNumber}');
-  print('Country: ${passport.country}');
+  print('Document Number: ${passport.passportNumber}');
+  print('Country: ${passport.issuingCountry}');
   print('Nationality: ${passport.nationality}');
-  print('Surname: ${passport.surNames}');
+  print('Surname: ${passport.surname}');
   print('Given Names: ${passport.givenNames}');
   print('Date of Birth: ${passport.birthDate}');
   print('Expiry Date: ${passport.expiryDate}');
   print('Gender: ${passport.gender}');
 }
+```
+
+### 5. Strict KTP extraction & identity cross-check
+
+For low-quality photos, run the zoomed multi-pass extractor and validate against a registered NIK/name:
+
+```dart
+final options = KtpValidationOptions(
+  expectedNik: '3171...', // 16 digit
+  expectedName: 'NAMA LENGKAP',
+  strictReadability: true,
+  minConfidenceScore: 0.80,
+);
+final model = await SmartExtractorPro.extractKtpWithZoomFallback(
+  primaryImage: croppedFile,
+  originalImage: originalFile,
+  options: options,
+);
+final check = SmartExtractorPro.validateKtpReadability(model, options: options);
+if (!check.isValid) print(check.errorMessage);
+```
+
+### 6. SIM & Surat Keterangan Sehat
+
+```dart
+final sim = await SmartExtractorPro.validateSim(
+  simFile,
+  options: const SimValidationOptions(
+    expectedName: 'NAMA LENGKAP',
+    expectedGolongan: 'B',
+  ),
+);
+if (!sim.isValid) print(sim.failureReason);
+
+final sehat = await SmartExtractorPro.validateSuratSehat(
+  sehatFile,
+  options: const SuratSehatValidationOptions(simpleKeywordMode: true),
+);
+if (sehat.isValid) print(sehat.data?.nama);
 ```
 
 ---
@@ -260,43 +310,54 @@ Future<void> processPassport(File imageFile) async {
 | `birthDay` | `String?` | Date of birth (DD-MM-YYYY) |
 | `gender` | `String?` | LAKI-LAKI / PEREMPUAN |
 | `address` | `String?` | Street address |
-| `rtRw` | `String?` | RT and RW numbers |
-| `kelurahanDesa` | `String?` | Kelurahan or Desa |
+| `rt` / `rw` | `String?` | RT and RW numbers |
+| `subDistrict` | `String?` | Kelurahan or Desa |
 | `kecamatan` | `String?` | District (Kecamatan) |
 | `religion` | `String?` | Stated religion |
-| `maritalStatus` | `String?` | Marital status (KAWIN / BELUM KAWIN, etc.) |
+| `marital` | `String?` | Marital status (KAWIN / BELUM KAWIN, etc.) |
 | `occupation` | `String?` | Occupation |
 | `nationality` | `String?` | WNI / WNA |
 | `provinsi` | `String?` | Province |
-| `kabupatenKota` | `String?` | City or Regency |
+| `city` | `String?` | City or Regency |
+| `validUntil` | `String?` | `SEUMUR HIDUP` or `DD-MM-YYYY` |
+| `bloodType` | `String?` | Blood type |
+| `rawText` | `String?` | Raw OCR text |
+| `confidenceScore` | `double` | Extraction confidence, `0.0`–`1.0` |
+| `isDukcapilReady` | `bool` | NIK, name, birth date and gender are plausible/readable |
+| `validationNotes` | `List<String>` | Automatic corrections and warnings |
 
 ### `KartuKeluargaModel`
 | Property | Type | Description |
 | :--- | :--- | :--- |
-| `isLikelyKartuKeluarga` | `bool` | `true` if document passes the configured validation |
-| `confidenceScore` | `double` | Score between `0.0` and `1.0` |
-| `reasons` | `List<String>` | Diagnostic reasons or validation failure explanations |
 | `nomorKk` | `String?` | 16-digit Family Card Number (sanitized) |
 | `namaKepalaKeluarga` | `String?` | Name of the head of family |
 | `alamat` | `String?` | Family address |
-| `rtRw` | `String?` | RT/RW info |
+| `rt` / `rw` | `String?` | RT and RW numbers |
+| `rtRw` | `String?` | Formatted `RT / RW` getter |
 | `desaKelurahan` | `String?` | Village / Urban village |
 | `kecamatan` | `String?` | District |
 | `kabupatenKota` | `String?` | Regency or City |
 | `provinsi` | `String?` | Province |
 | `kodePos` | `String?` | Postal code |
+| `anggotaKeluarga` | `List<KartuKeluargaAnggotaModel>` | Parsed family members |
+| `rawText` | `String?` | Raw OCR text |
+
+Validation details (`isValid`, `confidence`, `missingRequirements`, `data`) live in `KartuKeluargaValidationResult`, returned by `validateKartuKeluarga`.
 
 ### `PassportModel`
 | Property | Type | Description |
 | :--- | :--- | :--- |
-| `docNumber` | `String?` | Passport document number |
-| `country` | `String?` | 3-letter issuing country code (e.g. IDN) |
+| `passportNumber` | `String?` | Passport document number |
+| `issuingCountry` | `String?` | 3-letter issuing country code (e.g. IDN) |
 | `nationality` | `String?` | 3-letter nationality code |
-| `surNames` | `String?` | Primary surname / family name |
+| `surname` | `String?` | Primary surname / family name |
 | `givenNames` | `String?` | Given names |
 | `birthDate` | `String?` | Date of birth (YYMMDD) |
 | `expiryDate` | `String?` | Passport expiration date (YYMMDD) |
 | `gender` | `String?` | M / F / < |
+| `personalNumber` | `String?` | Personal number from MRZ line 2 |
+| `compositeCheckDigit` | `String?` | MRZ composite check digit |
+| `mrz1` / `mrz2` | `String?` | Raw MRZ lines |
 
 ---
 
