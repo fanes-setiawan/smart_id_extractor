@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:smart_id_extractor/smart_id_extractor.dart';
 import 'package:smart_id_extractor/utils/utils.dart';
 
+import 'crop_comparison_screen.dart';
 import 'experiment_ocr_export.dart';
 
 void main() {
@@ -453,6 +454,18 @@ class _MainScreenState extends State<MainScreen>
           ),
           const SizedBox(height: 8),
           _buildMaritalDiagnostic(_ktpModel!),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const CropComparisonScreen(),
+                ),
+              );
+            },
+            icon: const Icon(Icons.compare_outlined),
+            label: const Text('Buka Perbandingan Crop (Eksperimen)'),
+          ),
         ],
         const SizedBox(height: 32),
       ],
