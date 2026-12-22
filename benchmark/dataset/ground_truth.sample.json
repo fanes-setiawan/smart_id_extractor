@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "description": "Template ground truth KTP anonim untuk benchmark preprocessing. Jangan masukkan data pribadi asli ke git atau log.",
+  "samples": [
+    {
+      "id": "ktp_normal_001",
+      "file": "images/ktp_normal_001.jpg",
+      "condition": "normal",
+      "ground_truth": {
+        "nik": "0000000000000001",
+        "name": "CONTOH NAMA SATU",
+        "placeBirth": "JAKARTA",
+        "birthDay": "01-01-1990",
+        "gender": "LAKI-LAKI",
+        "address": "JL. CONTOH NO. 1",
+        "rt": "001",
+        "rw": "002"
+      }
+    },
+    {
+      "id": "ktp_perspective_001",
+      "file": "images/ktp_perspective_001.jpg",
+      "condition": "perspective",
+      "ground_truth": {
+        "nik": "0000000000000002",
+        "name": "CONTOH NAMA DUA",
+        "placeBirth": "BANDUNG",
+        "birthDay": "02-02-1992",
+        "gender": "PEREMPUAN",
+        "address": "JL. CONTOH NO. 2",
+        "rt": "003",
+        "rw": "004"
+      }
+    }
+  ]
+}

@@ -1,3 +1,10 @@
+## 1.2.1
+
+### KTP Validation & Testing
+- Added `validationNotes` warnings in `_finalizeModel` when OCR `gender` or `birthDay` mismatches the values encoded in NIK (without auto-correcting identity fields or changing `confidenceScore` weights).
+- Added KTP cross-validation regression tests covering gender/birth date match & mismatch and the `0.80` confidence score boundary.
+- Added isolated `benchmark/` harness and `experiments/tiny_ocr_corrector/` research prototype outside `lib/`.
+
 ## 1.2.0
 
 ### KTP — Strict multi-pass validation

@@ -8,6 +8,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:smart_id_extractor/smart_id_extractor.dart';
 import 'package:smart_id_extractor/utils/utils.dart';
 
+import 'experiment_ocr_export.dart';
+
 void main() {
   runApp(const MyApp());
 }
@@ -77,6 +79,7 @@ class _MainScreenState extends State<MainScreen>
   File? _ktpPhoto;
   KtpModel? _ktpModel;
   bool _isProcessingKtp = false;
+  int _experimentDocIndex = 1;
 
   File? _kkImage;
   KartuKeluargaValidationResult? _kkValidationResult;
@@ -425,6 +428,29 @@ class _MainScreenState extends State<MainScreen>
         if (!_isProcessingKtp && _ktpModel != null) ...[
           const SizedBox(height: 16),
           _buildKtpResult(),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () async {
+              final docId =
+                  'doc_${_experimentDocIndex.toString().padLeft(4, '0')}';
+              final file = await ExperimentOcrExport.saveOcrResult(
+                docId: docId,
+                model: _ktpModel!,
+              );
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Exported $docId -> ${file.path}')),
+              );
+              setState(() {
+                _experimentDocIndex =
+                    _experimentDocIndex >= 5 ? 1 : _experimentDocIndex + 1;
+              });
+            },
+            icon: const Icon(Icons.science_outlined),
+            label: Text(
+              'Export OCR doc_${_experimentDocIndex.toString().padLeft(4, '0')}',
+            ),
+          ),
         ],
         const SizedBox(height: 32),
       ],

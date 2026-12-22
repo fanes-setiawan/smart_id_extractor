@@ -1657,9 +1657,15 @@ class KtpExtractor {
 
       if (gender == expectedGender) {
         score += 0.10;
+      } else if (gender != null && gender.isNotEmpty) {
+        notes.add(
+            'Peringatan: Jenis kelamin ($gender) tidak sesuai dengan NIK ($expectedGender)');
       }
       if (birthDay != null && birthDay.startsWith(expectedBirthPattern)) {
         score += 0.10;
+      } else if (birthDay != null && birthDay.isNotEmpty) {
+        notes.add(
+            'Peringatan: Tanggal lahir ($birthDay) tidak sesuai dengan NIK ($expectedBirthPattern)');
       }
     }
 

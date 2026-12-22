@@ -1,0 +1,21 @@
+﻿{
+  "doc_id": "doc_0003",
+  "ocr_engine": "google_mlkit_text_recognition",
+  "fields": {
+    "name": "",
+    "placeBirth": "",
+    "birthDay": "",
+    "gender": "",
+    "address": "",
+    "rt": "",
+    "rw": "",
+    "province": "",
+    "city": "",
+    "district": "",
+    "subDistrict": "",
+    "religion": "",
+    "marital": "",
+    "occupation": "",
+    "nationality": ""
+  }
+}
