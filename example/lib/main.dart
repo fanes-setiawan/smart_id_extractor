@@ -451,9 +451,53 @@ class _MainScreenState extends State<MainScreen>
               'Export OCR doc_${_experimentDocIndex.toString().padLeft(4, '0')}',
             ),
           ),
+          const SizedBox(height: 8),
+          _buildMaritalDiagnostic(_ktpModel!),
         ],
         const SizedBox(height: 32),
       ],
+    );
+  }
+
+  Widget _buildMaritalDiagnostic(KtpModel model) {
+    final raw = model.rawText ?? '';
+    final matchedLines = raw
+        .split('\n')
+        .where((line) {
+          final upper = line.toUpperCase();
+          return upper.contains('KAWIN') ||
+              upper.contains('BELUM') ||
+              upper.contains('PERKAWINAN');
+        })
+        .toList();
+
+    return Card(
+      child: ExpansionTile(
+        leading: const Icon(Icons.bug_report_outlined),
+        title: const Text('Diagnostic Status Perkawinan (Sementara)'),
+        subtitle: Text('KtpModel.marital: ${model.marital ?? "-"}'),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Baris KAWIN / BELUM / PERKAWINAN:',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 4),
+          SelectableText(
+            matchedLines.isEmpty
+                ? '(tidak ditemukan)'
+                : matchedLines.join('\n'),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'Raw OCR Lengkap:',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 4),
+          SelectableText(raw.isEmpty ? '(kosong)' : raw),
+        ],
+      ),
     );
   }
 
