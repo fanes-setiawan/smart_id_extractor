@@ -45,7 +45,7 @@ Add `smart_id_extractor` to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  smart_id_extractor: ^1.2.0
+  smart_id_extractor: ^1.2.1
 ```
 
 or run:
