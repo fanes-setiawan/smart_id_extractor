@@ -7,6 +7,7 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:image/image.dart' as img;
 import 'package:smart_id_extractor/smart_id_extractor.dart';
 import 'package:smart_id_extractor/utils/document_cropper.dart';
+import 'package:smart_id_extractor/utils/ext.dart';
 
 TextLine _line(
   String text, {
@@ -447,6 +448,304 @@ void main() {
           }
         }
       }
+    });
+
+    test('Name candidate ignores stray colon-gap token while preserving real S-initial names', () {
+      // Stray single-character colon artifact before aligned value column
+      final colonArtifact = _buildRecognized([
+        _line('PROVINSI JAWA TENGAH', left: 200, top: 20),
+        _line('KABUPATEN KLATEN', left: 240, top: 50),
+        _line('NIK', left: 40, top: 90, width: 80),
+        _line('3310121005920001', left: 240, top: 90),
+        _line('Nama', left: 40, top: 125, width: 80),
+        _line('S', left: 210, top: 125, width: 12),
+        _line('PUTRA PRATAMA', left: 240, top: 125),
+        _line('Alamat', left: 40, top: 215, width: 90),
+        _line('DUSUN SARI', left: 240, top: 215),
+      ]);
+      final modelArtifact = KtpExtractor.extractFromOcr(colonArtifact);
+      expect(modelArtifact.name, 'PUTRA PRATAMA');
+      expect(modelArtifact.fieldsNeedingVerification, contains('name'));
+
+      // Real Indonesian names starting with S must never lose their S
+      final realSName = _buildRecognized([
+        _line('PROVINSI JAWA TENGAH', left: 200, top: 20),
+        _line('KABUPATEN KLATEN', left: 240, top: 50),
+        _line('NIK', left: 40, top: 90, width: 80),
+        _line('3310121005920001', left: 240, top: 90),
+        _line('Nama', left: 40, top: 125, width: 80),
+        _line('SLAMET RIYADI', left: 240, top: 125),
+      ]);
+      expect(KtpExtractor.extractFromOcr(realSName).name, 'SLAMET RIYADI');
+
+      // Leading lowercase OCR artifact attached to uppercase word is cleaned
+      expect('sANDI WIJAYA'.cleanKtpName(), 'ANDI WIJAYA');
+
+      // Multi-pass consensus resolves minority leading-noise name and flags 1-vs-1 tie
+      const noisyPass = KtpModel(
+        nik: '3310121005920001',
+        name: 'SPUTRA PRATAMA',
+        birthDay: '10-05-1992',
+        gender: 'LAKI-LAKI',
+        confidenceScore: 0.90,
+        isDukcapilReady: true,
+      );
+      const cleanPassA = KtpModel(
+        nik: '3310121005920001',
+        name: 'PUTRA PRATAMA',
+        birthDay: '10-05-1992',
+        gender: 'LAKI-LAKI',
+        confidenceScore: 0.90,
+        isDukcapilReady: true,
+      );
+      const cleanPassB = KtpModel(
+        nik: '3310121005920001',
+        name: 'PUTRA PRATAMA',
+        birthDay: '10-05-1992',
+        gender: 'LAKI-LAKI',
+        confidenceScore: 0.90,
+        isDukcapilReady: true,
+      );
+      final consensus =
+          KtpExtractor.pickBestAndMerge([noisyPass, cleanPassA, cleanPassB]);
+      expect(consensus.name, 'PUTRA PRATAMA');
+
+      final tieConflict = KtpExtractor.pickBestAndMerge([noisyPass, cleanPassA]);
+      expect(tieConflict.fieldsNeedingVerification, contains('name'));
+      expect(tieConflict.confidenceScore, lessThan(1.0));
+    });
+
+    test('Address preserves Roman numeral III across split tokens, multiline wrap, and multi-pass', () {
+      // Split tokens on same row ("DUSUN SARI" + "III")
+      final splitSameRow = _buildRecognized([
+        _line('PROVINSI JAWA BARAT', left: 200, top: 20),
+        _line('NIK', left: 40, top: 90, width: 80),
+        _line('3201011005920001', left: 240, top: 90),
+        _line('Alamat', left: 40, top: 215, width: 90),
+        _line('DUSUN SARI', left: 240, top: 215, width: 120),
+        _line('III', left: 370, top: 215, width: 30),
+        _line('RT/RW', left: 60, top: 245, width: 90),
+        _line('001/007', left: 240, top: 245),
+      ]);
+      expect(KtpExtractor.extractFromOcr(splitSameRow).address, 'DUSUN SARI III');
+
+      // Adjacent split Roman tokens ("DUSUN SARI I" + "II")
+      final splitRomanParts = _buildRecognized([
+        _line('PROVINSI JAWA BARAT', left: 200, top: 20),
+        _line('NIK', left: 40, top: 90, width: 80),
+        _line('3201011005920001', left: 240, top: 90),
+        _line('Alamat', left: 40, top: 215, width: 90),
+        _line('DUSUN SARI I', left: 240, top: 215, width: 125),
+        _line('II', left: 368, top: 215, width: 20),
+        _line('RT/RW', left: 60, top: 245, width: 90),
+        _line('001/007', left: 240, top: 245),
+      ]);
+      expect(
+        KtpExtractor.extractFromOcr(splitRomanParts).address,
+        'DUSUN SARI III',
+      );
+
+      // Multi-line wrapped address before RT/RW
+      final wrappedAddress = _buildRecognized([
+        _line('PROVINSI JAWA BARAT', left: 200, top: 20),
+        _line('NIK', left: 40, top: 90, width: 80),
+        _line('3201011005920001', left: 240, top: 90),
+        _line('Alamat', left: 40, top: 215, width: 90),
+        _line('JL. MERDEKA', left: 240, top: 215, width: 140),
+        _line('BLOK III', left: 240, top: 240, width: 100),
+        _line('RT/RW', left: 60, top: 270, width: 90),
+        _line('002/004', left: 240, top: 270),
+      ]);
+      expect(
+        KtpExtractor.extractFromOcr(wrappedAddress).address,
+        'JL. MERDEKA BLOK III',
+      );
+
+      // Multi-pass picks complete Roman numeral III over truncated I
+      const truncatedPass = KtpModel(
+        nik: '3201011005920001',
+        name: 'ANDI PRATAMA',
+        address: 'DUSUN SARI I',
+        birthDay: '10-05-1992',
+        gender: 'LAKI-LAKI',
+        confidenceScore: 0.90,
+        isDukcapilReady: true,
+      );
+      const completePass = KtpModel(
+        nik: '3201011005920001',
+        name: 'ANDI PRATAMA',
+        address: 'DUSUN SARI III',
+        birthDay: '10-05-1992',
+        gender: 'LAKI-LAKI',
+        confidenceScore: 0.85,
+        isDukcapilReady: true,
+      );
+      final merged =
+          KtpExtractor.pickBestAndMerge([truncatedPass, completePass]);
+      expect(merged.address, 'DUSUN SARI III');
+    });
+
+    test('Normalizes LAK-LAKI and variant gender OCR typos using valid dictionary', () {
+      for (final variant in [
+        'LAK-LAKI',
+        'LAK - LAKI',
+        'LAK–LAKI',
+        'LAK1-LAKI',
+        'LAKI-LAK',
+      ]) {
+        final recognized = _buildRecognized([
+          _line('PROVINSI JAWA TIMUR', left: 200, top: 20),
+          _line('KOTA SURABAYA', left: 240, top: 50),
+          _line('NIK', left: 40, top: 90, width: 80),
+          _line('3578011005920001', left: 240, top: 90),
+          _line('Nama', left: 40, top: 125, width: 80),
+          _line('BUDI SANTOSO', left: 240, top: 125),
+          _line('Tempat/Tgl Lahir', left: 40, top: 155, width: 150),
+          _line('SURABAYA, 10-05-1992', left: 240, top: 155),
+          _line('Jenis Kelamin', left: 40, top: 185, width: 130),
+          _line(variant, left: 240, top: 185),
+          _line('Alamat', left: 40, top: 215, width: 90),
+          _line('JL. PEMUDA NO. 5', left: 240, top: 215),
+          _line('RT/RW', left: 60, top: 245, width: 90),
+          _line('001/002', left: 240, top: 245),
+        ]);
+        final model = KtpExtractor.extractFromOcr(recognized);
+        expect(model.gender, 'LAKI-LAKI', reason: 'Variant: $variant');
+        expect(model.confidenceScore, lessThan(1.0));
+        expect(model.fieldConfidences['gender'], lessThan(0.90));
+      }
+    });
+
+    test('Multiple dates in document do not leak signature or expiry date into birthDay', () {
+      // Case 1: Tempat/Tgl Lahir readable alongside signature date & Berlaku Hingga date
+      final withAllDates = _buildRecognized([
+        _line('PROVINSI JAWA TENGAH', left: 200, top: 20),
+        _line('KABUPATEN SLEMAN', left: 240, top: 50),
+        _line('NIK', left: 40, top: 90, width: 80),
+        _line('3404011005920001', left: 240, top: 90),
+        _line('Nama', left: 40, top: 125, width: 80),
+        _line('ARI WIBOWO', left: 240, top: 125),
+        _line('Tempat/Tgl Lahir', left: 40, top: 155, width: 150),
+        _line('SLEMAN, 10-05-1992', left: 240, top: 155),
+        _line('Berlaku Hingga', left: 40, top: 455, width: 140),
+        _line('22-02-2017', left: 240, top: 455, width: 150),
+        _line('SLEMAN', left: 740, top: 425, width: 160),
+        _line('31-01-2020', left: 740, top: 455, width: 160),
+      ]);
+      final modelAll = KtpExtractor.extractFromOcr(withAllDates);
+      expect(modelAll.birthDay, '10-05-1992');
+      expect(modelAll.validUntil, '22-02-2017');
+
+      // Case 2: Tempat/Tgl Lahir missing & NIK unreadable -> signature/expiry dates must NOT become birthDay
+      final unreadableBirthAndNik = _buildRecognized([
+        _line('PROVINSI JAWA TENGAH', left: 200, top: 20),
+        _line('KABUPATEN SLEMAN', left: 240, top: 50),
+        _line('Nama', left: 40, top: 125, width: 80),
+        _line('ARI WIBOWO', left: 240, top: 125),
+        _line('Berlaku Hingga', left: 40, top: 455, width: 140),
+        _line('22-02-2017', left: 240, top: 455, width: 150),
+        _line('31-01-2020', left: 740, top: 455, width: 160),
+      ]);
+      final modelNoBirth = KtpExtractor.extractFromOcr(unreadableBirthAndNik);
+      expect(modelNoBirth.birthDay, isNull);
+      expect(modelNoBirth.validUntil, '22-02-2017');
+    });
+
+    test('Ignores external OCR noise outside identity fields and separates confidence metrics', () {
+      final noisyExternal = _buildRecognized([
+        _line('PROVINSI DAERAH ISTIMEWA YOGYAKARTA', left: 180, top: 20),
+        _line('KABUPATEN GUNUNGKIDUL', left: 260, top: 50),
+        _line('NIK', left: 40, top: 90, width: 80),
+        _line('3403071401030001', left: 240, top: 90),
+        _line('Nama', left: 40, top: 125, width: 80),
+        _line('BUDI SANTOSO', left: 240, top: 125),
+        _line('Tempat/Tgl Lahir', left: 40, top: 155, width: 150),
+        _line('GUNUNGKIDUL, 14-01-2003', left: 240, top: 155),
+        _line('Jenis Kelamin', left: 40, top: 185, width: 130),
+        _line('LAKI-LAKI', left: 240, top: 185),
+        _line('Alamat', left: 40, top: 215, width: 90),
+        _line('BLEKONANG III', left: 240, top: 215),
+        _line('Pekerjaan', left: 40, top: 395, width: 110),
+        _line('BELUM/TIDAK BEKERJA', left: 240, top: 395),
+        _line('Berlaku Hingga', left: 40, top: 455, width: 140),
+        _line('SEUMUR HIDUP', left: 240, top: 455),
+        // Noise outside right/bottom identity column
+        _line('ARIU', left: 740, top: 360, width: 80),
+        _line('ENOUDUH KART', left: 720, top: 390, width: 180),
+        _line('GUNUNGKIDUL', left: 740, top: 425, width: 170),
+        _line('31-01-2020', left: 740, top: 455, width: 150),
+      ]);
+
+      final model = KtpExtractor.extractFromOcr(noisyExternal);
+
+      // Noise must never bleed into identity fields or trigger false-positive religion/marital
+      expect(model.name, 'BUDI SANTOSO');
+      expect(model.address, 'BLEKONANG III');
+      expect(model.birthDay, '14-01-2003');
+      expect(model.religion, isNull); // Must not guess KRISTEN from KABUPATEN or BUDDHA from BUDI
+      expect(model.marital, isNull); // Must not guess BELUM KAWIN from BELUM/TIDAK BEKERJA
+      expect(model.occupation, 'BELUM/TIDAK BEKERJA');
+
+      // Separated confidence & verification flags: missing RT/RW prevents 100% score
+      expect(model.confidenceScore, lessThan(1.0));
+      expect(model.pipelineConfidence, lessThan(1.0));
+      expect(model.textConfidence, closeTo(0.90, 0.05));
+      expect(model.fieldValidationConfidence, lessThan(1.0));
+      expect(model.addressMatchConfidence, lessThan(1.0));
+      expect(model.fieldsNeedingVerification, contains('rtRw'));
+    });
+
+    test('Final audit: mergeModels flags multi-pass conflicts and NIK region never overwrites mismatched address/city', () {
+      // 1. mergeModels flags conflicting name & non-prefix address, but allows clean extension
+      const passA = KtpModel(
+        nik: '3403071401030001',
+        name: 'SPUTRA PRATAMA',
+        address: 'JL. MERDEKA NO. 1',
+        birthDay: '14-01-2003',
+        gender: 'LAKI-LAKI',
+        rt: '001',
+        rw: '002',
+      );
+      const passB = KtpModel(
+        nik: '3403071401030001',
+        name: 'PUTRA PRATAMA',
+        address: 'JL. SUDIRMAN NO. 9',
+        birthDay: '14-01-2003',
+        gender: 'LAKI-LAKI',
+        rt: '001',
+        rw: '002',
+      );
+      final mergedConflict = KtpExtractor.mergeModels(passA, passB);
+      expect(mergedConflict.fieldsNeedingVerification, contains('name'));
+      expect(mergedConflict.fieldsNeedingVerification, contains('address'));
+      expect(mergedConflict.confidenceScore, lessThan(1.0));
+
+      // 2. Domicile city/province/address differing from NIK prefix is NOT overwritten
+      final movedCitizen = _buildRecognized([
+        _line('PROVINSI JAWA BARAT', left: 200, top: 20),
+        _line('KOTA BANDUNG', left: 240, top: 50),
+        _line('NIK', left: 40, top: 90, width: 80),
+        _line('3403071401030001', left: 240, top: 90), // DIY Gunungkidul NIK
+        _line('Nama', left: 40, top: 125, width: 80),
+        _line('ANDI WIJAYA', left: 240, top: 125),
+        _line('Tempat/Tgl Lahir', left: 40, top: 155, width: 150),
+        _line('BANDUNG, 14-01-2003', left: 240, top: 155),
+        _line('Jenis Kelamin', left: 40, top: 185, width: 130),
+        _line('LAKI-LAKI', left: 240, top: 185),
+        _line('Alamat', left: 40, top: 215, width: 90),
+        _line('JL. DAGO NO. 12', left: 240, top: 215),
+        _line('RT/RW', left: 60, top: 245, width: 90),
+        _line('003/004', left: 240, top: 245),
+      ]);
+      final movedModel = KtpExtractor.extractFromOcr(movedCitizen);
+      expect(movedModel.province, 'JAWA BARAT');
+      expect(movedModel.city, 'KOTA BANDUNG');
+      expect(movedModel.address, 'JL. DAGO NO. 12');
+      expect(movedModel.fieldsNeedingVerification, contains('province'));
+      expect(
+        movedModel.validationNotes,
+        contains('Peringatan: Teks provinsi berbeda dengan kode wilayah NIK'),
+      );
     });
   });
 }
