@@ -6,8 +6,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:smart_id_extractor/smart_id_extractor.dart';
 import 'package:smart_id_extractor/utils/ocr.dart';
 
-import '../../benchmark/ktp_crop_prototypes.dart';
-import '../../benchmark/ktp_crop_quality_scorer.dart';
+import 'experiments/ktp_crop_prototypes.dart';
+import 'experiments/ktp_crop_quality_scorer.dart';
 
 /// Temporary experiment screen in `example/` for side-by-side visual comparison
 /// of old vs candidate Face Photo Crop and KTP Document Crop.
