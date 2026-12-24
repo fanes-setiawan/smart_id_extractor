@@ -1,0 +1,126 @@
+{
+  "schema_version": 2,
+  "description": "Template ground truth anonim untuk evaluasi akurasi KTP (30-50 sampel). Salin ke ktp_evaluation_ground_truth.json secara lokal; JANGAN commit foto atau data KTP asli ke Git.",
+  "samples": [
+    {
+      "id": "anon_clear_001",
+      "file": "images/anon_clear_001.jpg",
+      "condition": "clear_straight",
+      "ground_truth": {
+        "nik": "0000000000000001",
+        "name": "CONTOH NAMA JERNIH",
+        "placeBirth": "JAKARTA",
+        "birthDay": "01-01-1990",
+        "gender": "LAKI-LAKI",
+        "address": "JL. CONTOH MERDEKA NO. 1",
+        "rt": "001",
+        "rw": "002",
+        "subDistrict": "KELURAHAN CONTOH",
+        "district": "KECAMATAN CONTOH",
+        "city": "KOTA JAKARTA PUSAT",
+        "province": "DKI JAKARTA",
+        "religion": "ISLAM",
+        "marital": "KAWIN",
+        "occupation": "PEGAWAI SWASTA",
+        "nationality": "WNI",
+        "validUntil": "SEUMUR HIDUP"
+      }
+    },
+    {
+      "id": "anon_perspective_002",
+      "file": "images/anon_perspective_002.jpg",
+      "condition": "perspective",
+      "ground_truth": {
+        "nik": "0000000000000002",
+        "name": "CONTOH NAMA MIRING",
+        "placeBirth": "BANDUNG",
+        "birthDay": "02-02-1992",
+        "gender": "PEREMPUAN",
+        "address": "DUSUN CONTOH III",
+        "rt": "003",
+        "rw": "004",
+        "subDistrict": "DESA CONTOH",
+        "district": "KECAMATAN CONTOH",
+        "city": "KABUPATEN BANDUNG",
+        "province": "JAWA BARAT",
+        "religion": "KATOLIK",
+        "marital": "BELUM KAWIN",
+        "occupation": "PELAJAR/MAHASISWA",
+        "nationality": "WNI",
+        "validUntil": "SEUMUR HIDUP"
+      }
+    },
+    {
+      "id": "anon_lowlight_003",
+      "file": "images/anon_lowlight_003.jpg",
+      "condition": "low_light",
+      "ground_truth": {
+        "nik": "0000000000000003",
+        "name": "CONTOH CAHAYA KURANG",
+        "placeBirth": "SURABAYA",
+        "birthDay": "03-03-1988",
+        "gender": "LAKI-LAKI",
+        "address": "JL. CONTOH TIMUR NO. 10",
+        "rt": "005",
+        "rw": "006",
+        "subDistrict": "KELURAHAN TIMUR",
+        "district": "GUBENG",
+        "city": "KOTA SURABAYA",
+        "province": "JAWA TIMUR",
+        "religion": "ISLAM",
+        "marital": "KAWIN",
+        "occupation": "WIRASWASTA",
+        "nationality": "WNI",
+        "validUntil": "15-08-2017"
+      }
+    },
+    {
+      "id": "anon_blur_004",
+      "file": "images/anon_blur_004.jpg",
+      "condition": "blur_lowres",
+      "ground_truth": {
+        "nik": "0000000000000004",
+        "name": "CONTOH RESOLUSI RENDAH",
+        "placeBirth": "SLEMAN",
+        "birthDay": "04-04-1995",
+        "gender": "PEREMPUAN",
+        "address": "JL. CONTOH BARAT NO. 4",
+        "rt": "007",
+        "rw": "008",
+        "subDistrict": "CATURTUNGGAL",
+        "district": "DEPOK",
+        "city": "KABUPATEN SLEMAN",
+        "province": "DAERAH ISTIMEWA YOGYAKARTA",
+        "religion": "KRISTEN",
+        "marital": "BELUM KAWIN",
+        "occupation": "KARYAWAN SWASTA",
+        "nationality": "WNI",
+        "validUntil": "SEUMUR HIDUP"
+      }
+    },
+    {
+      "id": "anon_cropped_005",
+      "file": "images/anon_cropped_005.jpg",
+      "condition": "cropped_shadow",
+      "ground_truth": {
+        "nik": "0000000000000005",
+        "name": "CONTOH TERPOTONG",
+        "placeBirth": "DENPASAR",
+        "birthDay": "05-05-1991",
+        "gender": "LAKI-LAKI",
+        "address": "JL. CONTOH SELATAN NO. 5",
+        "rt": "009",
+        "rw": "010",
+        "subDistrict": "SESETAN",
+        "district": "DENPASAR SELATAN",
+        "city": "KOTA DENPASAR",
+        "province": "BALI",
+        "religion": "HINDU",
+        "marital": "KAWIN",
+        "occupation": "PEDAGANG",
+        "nationality": "WNI",
+        "validUntil": "SEUMUR HIDUP"
+      }
+    }
+  ]
+}

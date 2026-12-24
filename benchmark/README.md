@@ -44,3 +44,17 @@ benchmark/
 
 ## Status Hasil
 Dataset berlabel ground truth belum tersedia, sehingga **tidak ada angka benchmark fiktif** yang dilaporkan.
+
+---
+
+## KTP OCR Dataset Evaluation Harness (Akurasi, CER, & Safety Readiness)
+
+Untuk evaluasi akurasi 30–50 foto KTP anonim tanpa mengubah OCR engine maupun parser:
+- Template ground truth (17 field): `benchmark/dataset/ktp_evaluation_ground_truth.sample.json`
+- Runner & metrik evaluasi: `benchmark/ktp_dataset_evaluator.dart` (`KtpDatasetEvaluator`)
+- Output ekspor: JSON (`ktp_evaluation_report.json`), ringkasan CSV (`ktp_evaluation_summary.csv`), dan metrik per sampel CSV (`ktp_evaluation_samples.csv`) tanpa menyertakan PII/teks mentah KTP.
+
+### Cara Menjalankan
+1. Salin `benchmark/dataset/ktp_evaluation_ground_truth.sample.json` menjadi `benchmark/dataset/ktp_evaluation_ground_truth.json` (sudah di-ignore di `.gitignore`) dan letakkan foto anonim pada `benchmark/dataset/images/`.
+2. Jalankan harness unit test terisolasi dengan `flutter test test/ktp_dataset_evaluator_test.dart`.
+3. Untuk eksekusi ML Kit/VisionKit aktual pada perangkat nyata, panggil `KtpDatasetEvaluator.runFromManifest(File('<path>/ktp_evaluation_ground_truth.json'), outputDir: Directory('<path>/reports'))` dari integration runner pada Android (`flutter test ... -d <device_serial>`) atau iOS.

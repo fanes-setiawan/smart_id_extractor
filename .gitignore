@@ -30,3 +30,10 @@ build/
 
 # FVM Version Cache
 .fvm/
+
+# Local anonymized KTP evaluation datasets and exported reports (never commit PII)
+benchmark/dataset/ground_truth.json
+benchmark/dataset/ktp_evaluation_ground_truth.json
+benchmark/dataset/images/
+benchmark/reports/
+hasil_images_sementara/
