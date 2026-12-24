@@ -95,44 +95,201 @@ extension TextLineExt on RecognizedText {
   }
 
   TextLine? findInline(TextLine line) {
+    final lines = findInlineLines(line);
+    return lines.isEmpty ? null : lines.first;
+  }
+
+  /// Returns all non-label [TextLine]s aligned horizontally to the right of [line]
+  /// on the same row, sorted left-to-right and stopping before huge horizontal jumps
+  /// into the right-side photo/signature area.
+  List<TextLine> findInlineLines(TextLine line, {double? maxRight}) {
     final double top = line.boundingBox.top;
     final double bottom = line.boundingBox.bottom;
-    final double height = bottom - top;
+    final double height = (bottom - top).abs().clamp(8.0, 200.0);
     // Gunakan toleransi vertikal yang fleksibel terhadap kemiringan/variasi baris KTP (~50% tinggi teks)
     final double verticalTolerance = (height * 0.50).clamp(6.0, 20.0);
     final double minLeft = line.boundingBox.left + 5;
+    final double lineCenterY = (top + bottom) / 2;
 
-    final List<TextLine> result = [];
+    final List<TextLine> candidates = [];
 
     for (final block in blocks) {
       for (final textLine in block.lines) {
         final centerY =
             (textLine.boundingBox.bottom + textLine.boundingBox.top) / 2;
-        final lineCenterY = (top + bottom) / 2;
-
         if ((centerY - lineCenterY).abs() <= verticalTolerance &&
             textLine.text != line.text &&
             textLine.boundingBox.left >= minLeft &&
+            (maxRight == null || textLine.boundingBox.left <= maxRight) &&
             !_isPureLabel(textLine.text)) {
-          result.add(textLine);
+          candidates.add(textLine);
         }
       }
     }
 
-    if (result.isEmpty) return null;
+    if (candidates.isEmpty) return const [];
 
-    // Ambil textLine paling dekat ke kanan label
-    return result.reduce((a, b) {
-      final leftA = a.boundingBox.left;
-      final leftB = b.boundingBox.left;
-      return leftA < leftB ? a : b;
+    candidates.sort((a, b) => a.boundingBox.left.compareTo(b.boundingBox.left));
+
+    // Reject if even the first candidate sits far away in the signature/photo area
+    final double firstGap =
+        candidates.first.boundingBox.left - line.boundingBox.right;
+    final double maxInitialGap =
+        (height * 16.0) > 420.0 ? (height * 16.0) : 420.0;
+    if (firstGap > maxInitialGap) {
+      return const [];
+    }
+
+    final List<TextLine> grouped = [candidates.first];
+    final double maxJoinGap = (height * 3.0) > 55.0 ? (height * 3.0) : 55.0;
+    for (int i = 1; i < candidates.length; i++) {
+      final prev = grouped.last;
+      final next = candidates[i];
+      final gap = next.boundingBox.left - prev.boundingBox.right;
+      if (gap > maxJoinGap) break;
+      grouped.add(next);
+    }
+    return grouped;
+  }
+
+  /// Joins split [TextLine] tokens on the same row while discarding stray colon-gap
+  /// single-character noise and preserving contiguous Roman numerals (e.g. `I` + `II` -> `III`).
+  String joinInlineLines(
+    List<TextLine> lines, {
+    double? valueColumnLeft,
+    double? lineHeight,
+  }) {
+    if (lines.isEmpty) return '';
+    int start = 0;
+    final double h = lineHeight ?? 20.0;
+    if (lines.length >= 2) {
+      final firstText = lines.first.text.trim();
+      final bool isSinglePunct =
+          firstText.length == 1 && RegExp(r'^[:;\.\-\|\!,]$').hasMatch(firstText);
+      final bool isColonOffsetNoise = firstText.length == 1 &&
+          valueColumnLeft != null &&
+          lines.first.boundingBox.left <
+              valueColumnLeft - ((h * 0.45) > 8.0 ? (h * 0.45) : 8.0) &&
+          lines[1].boundingBox.left >= valueColumnLeft - 10.0;
+      if (isSinglePunct || isColonOffsetNoise) {
+        start = 1;
+      }
+    }
+
+    final buffer = StringBuffer(lines[start].text.trim());
+    for (int i = start + 1; i < lines.length; i++) {
+      final prev = lines[i - 1];
+      final curr = lines[i];
+      final currText = curr.text.trim();
+      if (currText.isEmpty) continue;
+      final prevText = buffer.toString();
+      final gap = curr.boundingBox.left - prev.boundingBox.right;
+      final bool mergeRoman = gap <= h * 0.40 &&
+          prevText.endsWith('I') &&
+          RegExp(r'^I+$').hasMatch(currText);
+      if (!mergeRoman) {
+        buffer.write(' ');
+      }
+      buffer.write(currText);
+    }
+    return buffer.toString().trim();
+  }
+
+  bool _rowHasKtpLabel(
+    double centerY,
+    double tolerance,
+    TextLine excludeLine, {
+    double? valueColumnLeft,
+    double? height,
+  }) {
+    final double h = height ?? 20.0;
+    final double leftColThreshold =
+        valueColumnLeft != null ? valueColumnLeft - ((h * 0.8) > 15.0 ? (h * 0.8) : 15.0) : -1;
+    for (final block in blocks) {
+      for (final other in block.lines) {
+        if (identical(other, excludeLine)) continue;
+        final otherCenterY =
+            (other.boundingBox.top + other.boundingBox.bottom) / 2;
+        if ((otherCenterY - centerY).abs() <= tolerance) {
+          final trimmed = other.text.trim();
+          if (_isPureLabel(trimmed) ||
+              trimmed.removeKtpLabelPrefix().length < trimmed.length) {
+            return true;
+          }
+          if (valueColumnLeft != null &&
+              trimmed.isNotEmpty &&
+              other.boundingBox.left < leftColThreshold) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  /// Finds a wrapped/next-row value directly beneath [line] when no value appears
+  /// on the label's own row, ensuring another KTP field row is not mistakenly captured.
+  TextLine? findNextRowValue(
+    TextLine line, {
+    double? valueColumnLeft,
+    double? maxRight,
+  }) {
+    final double height =
+        (line.boundingBox.bottom - line.boundingBox.top).abs().clamp(8.0, 200.0);
+    final double minTop = line.boundingBox.bottom - height * 0.25;
+    final double maxTop = line.boundingBox.bottom + height * 1.45;
+    final double minLeft = valueColumnLeft != null
+        ? valueColumnLeft - height * 1.5
+        : line.boundingBox.left;
+    final double rowLabelTol = (height * 0.55).clamp(6.0, 22.0);
+
+    final List<TextLine> candidates = [];
+    for (final block in blocks) {
+      for (final other in block.lines) {
+        if (other.text == line.text) continue;
+        final t = other.boundingBox.top;
+        if (t <= minTop || t > maxTop) continue;
+        if (other.boundingBox.left < minLeft) continue;
+        if (maxRight != null && other.boundingBox.left > maxRight) continue;
+        if (_isPureLabel(other.text)) continue;
+        final otherTrimmed = other.text.trim();
+        if (otherTrimmed.removeKtpLabelPrefix().length < otherTrimmed.length) {
+          continue;
+        }
+        final centerY =
+            (other.boundingBox.top + other.boundingBox.bottom) / 2;
+        if (_rowHasKtpLabel(
+          centerY,
+          rowLabelTol,
+          line,
+          valueColumnLeft: valueColumnLeft,
+          height: height,
+        )) {
+          continue;
+        }
+        candidates.add(other);
+      }
+    }
+
+    if (candidates.isEmpty) return null;
+    candidates.sort((a, b) {
+      final dy = a.boundingBox.top.compareTo(b.boundingBox.top);
+      return dy != 0 ? dy : a.boundingBox.left.compareTo(b.boundingBox.left);
     });
+    return candidates.first;
   }
 
   /// Menemukan nilai field KTP dengan strategi berlapis:
   /// 1. Cek apakah value sudah berada di baris yang sama setelah membuang label key
   /// 2. Jika baris hanya berisi label, cari TextLine di sebelah kanan secara spasial
-  String? findKtpFieldValue(TextLine line, String key) {
+  /// 3. Opsional cek baris tepat di bawah label jika value terbungkus ke baris berikutnya
+  String? findKtpFieldValue(
+    TextLine line,
+    String key, {
+    double? valueColumnLeft,
+    double? maxRight,
+    bool allowNextRow = true,
+  }) {
     final rawText = line.text.trim();
     final lowerRaw = rawText.toLowerCase();
     final lowerKey = key.toLowerCase();
@@ -157,11 +314,32 @@ extension TextLineExt on RecognizedText {
       }
     }
 
-    final inlineLine = findInline(line);
-    if (inlineLine != null) {
-      final cleanedInline = inlineLine.text.cleanKtpValue();
+    final inlineLines = findInlineLines(line, maxRight: maxRight);
+    if (inlineLines.isNotEmpty) {
+      final double h =
+          (line.boundingBox.bottom - line.boundingBox.top).abs().clamp(8.0, 200.0);
+      final joined = joinInlineLines(
+        inlineLines,
+        valueColumnLeft: valueColumnLeft,
+        lineHeight: h,
+      );
+      final cleanedInline = joined.cleanKtpValue();
       if (cleanedInline.isNotEmpty && !_isPureLabel(cleanedInline)) {
         return cleanedInline;
+      }
+    }
+
+    if (allowNextRow) {
+      final nextLine = findNextRowValue(
+        line,
+        valueColumnLeft: valueColumnLeft,
+        maxRight: maxRight,
+      );
+      if (nextLine != null) {
+        final cleanedNext = nextLine.text.cleanKtpValue();
+        if (cleanedNext.isNotEmpty && !_isPureLabel(cleanedNext)) {
+          return cleanedNext;
+        }
       }
     }
 
@@ -373,6 +551,8 @@ extension StringExtension on String {
     'kecamalan',
     'pekerjaan',
     'pekeriaan',
+    'berlaku',
+    'hingga',
     'alamat',
     'rt/rwe',
     'rtrwe',
@@ -483,7 +663,8 @@ extension StringExtension on String {
 
   /// Structural Indonesian NIK check:
   /// - 6-digit wilayah (provinsi 11-99)
-  /// - DDMMYY tanggal lahir (DD 1-31 untuk pria, 41-71 untuk wanita karena +40)
+  /// - DDMMYY tanggal lahir (DD 1-31 untuk pria, 41-71 untuk wanita karena +40,
+  ///   dengan batas jumlah hari per bulan)
   /// - Bulan lahir 01-12
   /// - 4-digit nomor urut (tidak boleh 0000)
   ///
@@ -491,14 +672,15 @@ extension StringExtension on String {
   bool get isPlausibleNik {
     if (!RegExp(r'^\d{16}$').hasMatch(this)) return false;
     final int province = int.parse(substring(0, 2));
-    final int day = int.parse(substring(6, 8));
+    final int rawDay = int.parse(substring(6, 8));
     final int month = int.parse(substring(8, 10));
-    final bool dayOk = (day >= 1 && day <= 31) || (day >= 41 && day <= 71);
-    return province >= 11 &&
-        dayOk &&
-        month >= 1 &&
-        month <= 12 &&
-        substring(12) != '0000';
+    final bool dayOk = (rawDay >= 1 && rawDay <= 31) ||
+        (rawDay >= 41 && rawDay <= 71);
+    if (province < 11 || !dayOk || month < 1 || month > 12) return false;
+    if (substring(12) == '0000') return false;
+    final int day = rawDay > 40 ? rawDay - 40 : rawDay;
+    const maxDays = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    return day <= maxDays[month];
   }
 
   /// Normalisasi kandidat tanggal lahir KTP (format DD-MM-YYYY, DD/MM/YYYY, DD.MM.YYYY).
@@ -523,13 +705,16 @@ extension StringExtension on String {
         .replaceAll('|', '1');
 
     // Regex mencocokkan pola tanggal DD-MM-YYYY / DD/MM/YYYY / DD.MM.YYYY
-    final dateRegex = RegExp(r'(\d{1,2})[\-\/\.](\d{1,2})[\-\/\.](\d{4})');
+    // serta variasi spasi tunggal ketika salah satu pemisah terbaca spasi (mis. "14-01 2003").
+    final dateRegex = RegExp(
+      r'(\d{1,2})[\-\/\.](\d{1,2})[\-\/\.\s](\d{4})|(\d{1,2})[\-\/\.\s](\d{1,2})[\-\/\.](\d{4})',
+    );
     final match = dateRegex.firstMatch(normalized);
 
     if (match != null) {
-      final dayStr = match.group(1)!.padLeft(2, '0');
-      final monthStr = match.group(2)!.padLeft(2, '0');
-      final yearStr = match.group(3)!;
+      final dayStr = (match.group(1) ?? match.group(4))!.padLeft(2, '0');
+      final monthStr = (match.group(2) ?? match.group(5))!.padLeft(2, '0');
+      final yearStr = (match.group(3) ?? match.group(6))!;
 
       final day = int.tryParse(dayStr) ?? 0;
       final month = int.tryParse(monthStr) ?? 0;
@@ -702,6 +887,14 @@ extension StringExtension on String {
       // Hapus karakter non-alfabet
       word = word.replaceAll(RegExp(r'[^a-zA-Z]'), '');
       if (word.isEmpty) continue;
+
+      // Tangani kasus artefak huruf kecil di awal kata kapital (misal "sFANES" -> "FANES")
+      if (word.length > 3 &&
+          word[0] == word[0].toLowerCase() &&
+          word[0] != word[0].toUpperCase() &&
+          word.substring(1) == word.substring(1).toUpperCase()) {
+        word = word.substring(1);
+      }
 
       // Tangani kasus artefak huruf kecil di akhir kata kapital (misal "FANESs" -> "FANES")
       if (word.length > 2 &&

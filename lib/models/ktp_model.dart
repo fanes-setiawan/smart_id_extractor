@@ -21,6 +21,13 @@ class KtpModel extends Equatable {
   final String? bloodType;
   final String? rawText;
   final double confidenceScore;
+  final double pipelineConfidence;
+  final double textConfidence;
+  final double fieldValidationConfidence;
+  final double addressMatchConfidence;
+  final Map<String, double> fieldConfidences;
+  final List<String> fieldsNeedingVerification;
+  final bool isStructurallyValid;
   final bool isDukcapilReady;
   final List<String> validationNotes;
 
@@ -45,6 +52,13 @@ class KtpModel extends Equatable {
     this.bloodType,
     this.rawText,
     this.confidenceScore = 0.0,
+    this.pipelineConfidence = 0.0,
+    this.textConfidence = 0.0,
+    this.fieldValidationConfidence = 0.0,
+    this.addressMatchConfidence = 0.0,
+    this.fieldConfidences = const {},
+    this.fieldsNeedingVerification = const [],
+    this.isStructurallyValid = false,
     this.isDukcapilReady = false,
     this.validationNotes = const [],
   });
@@ -71,6 +85,13 @@ class KtpModel extends Equatable {
         bloodType,
         rawText,
         confidenceScore,
+        pipelineConfidence,
+        textConfidence,
+        fieldValidationConfidence,
+        addressMatchConfidence,
+        fieldConfidences,
+        fieldsNeedingVerification,
+        isStructurallyValid,
         isDukcapilReady,
         validationNotes,
       ];

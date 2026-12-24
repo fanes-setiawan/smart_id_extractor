@@ -1068,7 +1068,7 @@ class DocumentCropper {
         (
           x: 0.00,
           y: 0.00,
-          bw: 0.74,
+          bw: 0.76,
           bh: 1.00,
           targetW: 1800,
           grayscaleContrast: false,
@@ -1090,7 +1090,7 @@ class DocumentCropper {
         (
           x: 0.00,
           y: 0.36,
-          bw: 0.74,
+          bw: 0.76,
           bh: 0.64,
           targetW: 1800,
           grayscaleContrast: false,
@@ -1101,7 +1101,7 @@ class DocumentCropper {
         (
           x: 0.00,
           y: 0.00,
-          bw: 0.75,
+          bw: 0.76,
           bh: 1.00,
           targetW: 1900,
           grayscaleContrast: true,

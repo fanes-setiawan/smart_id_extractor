@@ -1,0 +1,23 @@
+﻿{
+  "doc_id": "doc_0004",
+  "condition": "",
+  "verified_by_human": false,
+  "anonymized": false,
+  "fields": {
+    "name": "",
+    "placeBirth": "",
+    "birthDay": "",
+    "gender": "",
+    "address": "",
+    "rt": "",
+    "rw": "",
+    "province": "",
+    "city": "",
+    "district": "",
+    "subDistrict": "",
+    "religion": "",
+    "marital": "",
+    "occupation": "",
+    "nationality": ""
+  }
+}

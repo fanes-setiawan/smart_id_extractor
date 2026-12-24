@@ -1,0 +1,23 @@
+{
+  "doc_id": "doc_0001",
+  "condition": "normal",
+  "verified_by_human": true,
+  "anonymized": true,
+  "fields": {
+    "name": "CONTOH NAMA SATU",
+    "placeBirth": "JAKARTA",
+    "birthDay": "01-01-1990",
+    "gender": "LAKI-LAKI",
+    "address": "JL. CONTOH NO. 1",
+    "rt": "001",
+    "rw": "002",
+    "province": "DKI JAKARTA",
+    "city": "KOTA ADMINISTRASI JAKARTA SELATAN",
+    "district": "KEBAYORAN BARU",
+    "subDistrict": "SENAYAN",
+    "religion": "ISLAM",
+    "marital": "BELUM KAWIN",
+    "occupation": "KARYAWAN SWASTA",
+    "nationality": "WNI"
+  }
+}

@@ -1,0 +1,80 @@
+{"sample_id": "syn_ktp_0001", "field_type": "name", "corruption_type": "inserted", "original_ocr": ".BUDI SANTOSO", "ground_truth": "BUDI SANTOSO"}
+{"sample_id": "syn_ktp_0002", "field_type": "name", "corruption_type": "confusion", "original_ocr": "BUD1 SANTOSO", "ground_truth": "BUDI SANTOSO"}
+{"sample_id": "syn_ktp_0003", "field_type": "name", "corruption_type": "whitespace", "original_ocr": "BUDI  SANTOSO", "ground_truth": "BUDI SANTOSO"}
+{"sample_id": "syn_ktp_0004", "field_type": "name", "corruption_type": "transposition", "original_ocr": "BDUI SANTOSO", "ground_truth": "BUDI SANTOSO"}
+{"sample_id": "syn_ktp_0005", "field_type": "name", "corruption_type": "inserted", "original_ocr": "IBUDI SANTOSO", "ground_truth": "BUDI SANTOSO"}
+{"sample_id": "syn_ktp_0006", "field_type": "name", "corruption_type": "confusion", "original_ocr": "S1TI AMINAH", "ground_truth": "SITI AMINAH"}
+{"sample_id": "syn_ktp_0007", "field_type": "name", "corruption_type": "missing", "original_ocr": "ITI AMINAH", "ground_truth": "SITI AMINAH"}
+{"sample_id": "syn_ktp_0008", "field_type": "name", "corruption_type": "inserted", "original_ocr": "SITI AMINAH1", "ground_truth": "SITI AMINAH"}
+{"sample_id": "syn_ktp_0009", "field_type": "name", "corruption_type": "missing", "original_ocr": "SITI AMNAH", "ground_truth": "SITI AMINAH"}
+{"sample_id": "syn_ktp_0010", "field_type": "name", "corruption_type": "inserted", "original_ocr": "lSITI AMINAH", "ground_truth": "SITI AMINAH"}
+{"sample_id": "syn_ktp_0011", "field_type": "placeBirth", "corruption_type": "inserted", "original_ocr": "YOGYA.KARTA", "ground_truth": "YOGYAKARTA"}
+{"sample_id": "syn_ktp_0012", "field_type": "placeBirth", "corruption_type": "confusion", "original_ocr": "Y0GYAKARTA", "ground_truth": "YOGYAKARTA"}
+{"sample_id": "syn_ktp_0013", "field_type": "placeBirth", "corruption_type": "confusion", "original_ocr": "Y0GYAKARTA", "ground_truth": "YOGYAKARTA"}
+{"sample_id": "syn_ktp_0014", "field_type": "placeBirth", "corruption_type": "confusion", "original_ocr": "Y0GYAKARTA", "ground_truth": "YOGYAKARTA"}
+{"sample_id": "syn_ktp_0015", "field_type": "placeBirth", "corruption_type": "inserted", "original_ocr": ",YOGYAKARTA", "ground_truth": "YOGYAKARTA"}
+{"sample_id": "syn_ktp_0016", "field_type": "birthDay", "corruption_type": "missing", "original_ocr": "14-01-990", "ground_truth": "14-01-1990"}
+{"sample_id": "syn_ktp_0017", "field_type": "birthDay", "corruption_type": "confusion", "original_ocr": "14-0I-1990", "ground_truth": "14-01-1990"}
+{"sample_id": "syn_ktp_0018", "field_type": "birthDay", "corruption_type": "whitespace", "original_ocr": "14-01 -1990", "ground_truth": "14-01-1990"}
+{"sample_id": "syn_ktp_0019", "field_type": "birthDay", "corruption_type": "inserted", "original_ocr": "14-011-1990", "ground_truth": "14-01-1990"}
+{"sample_id": "syn_ktp_0020", "field_type": "birthDay", "corruption_type": "confusion", "original_ocr": "I4-01-1990", "ground_truth": "14-01-1990"}
+{"sample_id": "syn_ktp_0021", "field_type": "gender", "corruption_type": "confusion", "original_ocr": "LAK1-LAKI", "ground_truth": "LAKI-LAKI"}
+{"sample_id": "syn_ktp_0022", "field_type": "gender", "corruption_type": "whitespace", "original_ocr": "LAKI -LAKI", "ground_truth": "LAKI-LAKI"}
+{"sample_id": "syn_ktp_0023", "field_type": "gender", "corruption_type": "transposition", "original_ocr": "LAK-ILAKI", "ground_truth": "LAKI-LAKI"}
+{"sample_id": "syn_ktp_0024", "field_type": "gender", "corruption_type": "transposition", "original_ocr": "LAKI-LKAI", "ground_truth": "LAKI-LAKI"}
+{"sample_id": "syn_ktp_0025", "field_type": "gender", "corruption_type": "confusion", "original_ocr": "LAKI-LAK1", "ground_truth": "LAKI-LAKI"}
+{"sample_id": "syn_ktp_0026", "field_type": "address", "corruption_type": "confusion", "original_ocr": "JL. MERDEKA NO. I0", "ground_truth": "JL. MERDEKA NO. 10"}
+{"sample_id": "syn_ktp_0027", "field_type": "address", "corruption_type": "confusion", "original_ocr": "JL. MERDEKA NO. I0", "ground_truth": "JL. MERDEKA NO. 10"}
+{"sample_id": "syn_ktp_0028", "field_type": "address", "corruption_type": "whitespace", "original_ocr": "JL.  MERDEKA NO. 10", "ground_truth": "JL. MERDEKA NO. 10"}
+{"sample_id": "syn_ktp_0029", "field_type": "address", "corruption_type": "confusion", "original_ocr": "JL. MERDEKA NO. 1O", "ground_truth": "JL. MERDEKA NO. 10"}
+{"sample_id": "syn_ktp_0030", "field_type": "address", "corruption_type": "confusion", "original_ocr": "JL. MERDEKA NO. 1O", "ground_truth": "JL. MERDEKA NO. 10"}
+{"sample_id": "syn_ktp_0031", "field_type": "rt", "corruption_type": "confusion", "original_ocr": "0O1", "ground_truth": "001"}
+{"sample_id": "syn_ktp_0032", "field_type": "rt", "corruption_type": "missing", "original_ocr": "00", "ground_truth": "001"}
+{"sample_id": "syn_ktp_0033", "field_type": "rt", "corruption_type": "inserted", "original_ocr": "0.01", "ground_truth": "001"}
+{"sample_id": "syn_ktp_0034", "field_type": "rt", "corruption_type": "whitespace", "original_ocr": " 001 ", "ground_truth": "001"}
+{"sample_id": "syn_ktp_0035", "field_type": "rt", "corruption_type": "whitespace", "original_ocr": " 001 ", "ground_truth": "001"}
+{"sample_id": "syn_ktp_0036", "field_type": "rw", "corruption_type": "confusion", "original_ocr": "O02", "ground_truth": "002"}
+{"sample_id": "syn_ktp_0037", "field_type": "rw", "corruption_type": "whitespace", "original_ocr": " 002 ", "ground_truth": "002"}
+{"sample_id": "syn_ktp_0038", "field_type": "rw", "corruption_type": "missing", "original_ocr": "02", "ground_truth": "002"}
+{"sample_id": "syn_ktp_0039", "field_type": "rw", "corruption_type": "confusion", "original_ocr": "00Z", "ground_truth": "002"}
+{"sample_id": "syn_ktp_0040", "field_type": "rw", "corruption_type": "transposition", "original_ocr": "020", "ground_truth": "002"}
+{"sample_id": "syn_ktp_0041", "field_type": "province", "corruption_type": "confusion", "original_ocr": "JAWA 8ARAT", "ground_truth": "JAWA BARAT"}
+{"sample_id": "syn_ktp_0042", "field_type": "province", "corruption_type": "missing", "original_ocr": "JAWA BAAT", "ground_truth": "JAWA BARAT"}
+{"sample_id": "syn_ktp_0043", "field_type": "province", "corruption_type": "confusion", "original_ocr": "JAWA 8ARAT", "ground_truth": "JAWA BARAT"}
+{"sample_id": "syn_ktp_0044", "field_type": "province", "corruption_type": "confusion", "original_ocr": "JAWA 8ARAT", "ground_truth": "JAWA BARAT"}
+{"sample_id": "syn_ktp_0045", "field_type": "province", "corruption_type": "whitespace", "original_ocr": "JAWABARAT", "ground_truth": "JAWA BARAT"}
+{"sample_id": "syn_ktp_0046", "field_type": "city", "corruption_type": "inserted", "original_ocr": "KOTA lBANDUNG", "ground_truth": "KOTA BANDUNG"}
+{"sample_id": "syn_ktp_0047", "field_type": "city", "corruption_type": "transposition", "original_ocr": "KOAT BANDUNG", "ground_truth": "KOTA BANDUNG"}
+{"sample_id": "syn_ktp_0048", "field_type": "city", "corruption_type": "missing", "original_ocr": "KTA BANDUNG", "ground_truth": "KOTA BANDUNG"}
+{"sample_id": "syn_ktp_0049", "field_type": "city", "corruption_type": "whitespace", "original_ocr": "KOTA  BANDUNG", "ground_truth": "KOTA BANDUNG"}
+{"sample_id": "syn_ktp_0050", "field_type": "city", "corruption_type": "confusion", "original_ocr": "K0TA BANDUNG", "ground_truth": "KOTA BANDUNG"}
+{"sample_id": "syn_ktp_0051", "field_type": "district", "corruption_type": "whitespace", "original_ocr": "COB LONG", "ground_truth": "COBLONG"}
+{"sample_id": "syn_ktp_0052", "field_type": "district", "corruption_type": "missing", "original_ocr": "OBLONG", "ground_truth": "COBLONG"}
+{"sample_id": "syn_ktp_0053", "field_type": "district", "corruption_type": "missing", "original_ocr": "COBLNG", "ground_truth": "COBLONG"}
+{"sample_id": "syn_ktp_0054", "field_type": "district", "corruption_type": "transposition", "original_ocr": "COBLNOG", "ground_truth": "COBLONG"}
+{"sample_id": "syn_ktp_0055", "field_type": "district", "corruption_type": "confusion", "original_ocr": "COBL0NG", "ground_truth": "COBLONG"}
+{"sample_id": "syn_ktp_0056", "field_type": "subDistrict", "corruption_type": "transposition", "original_ocr": "ADGO", "ground_truth": "DAGO"}
+{"sample_id": "syn_ktp_0057", "field_type": "subDistrict", "corruption_type": "inserted", "original_ocr": "1DAGO", "ground_truth": "DAGO"}
+{"sample_id": "syn_ktp_0058", "field_type": "subDistrict", "corruption_type": "whitespace", "original_ocr": "DA GO", "ground_truth": "DAGO"}
+{"sample_id": "syn_ktp_0059", "field_type": "subDistrict", "corruption_type": "whitespace", "original_ocr": "DA GO", "ground_truth": "DAGO"}
+{"sample_id": "syn_ktp_0060", "field_type": "subDistrict", "corruption_type": "confusion", "original_ocr": "DAG0", "ground_truth": "DAGO"}
+{"sample_id": "syn_ktp_0061", "field_type": "religion", "corruption_type": "missing", "original_ocr": "ISLM", "ground_truth": "ISLAM"}
+{"sample_id": "syn_ktp_0062", "field_type": "religion", "corruption_type": "confusion", "original_ocr": "I5LAM", "ground_truth": "ISLAM"}
+{"sample_id": "syn_ktp_0063", "field_type": "religion", "corruption_type": "transposition", "original_ocr": "ILSAM", "ground_truth": "ISLAM"}
+{"sample_id": "syn_ktp_0064", "field_type": "religion", "corruption_type": "missing", "original_ocr": "SLAM", "ground_truth": "ISLAM"}
+{"sample_id": "syn_ktp_0065", "field_type": "religion", "corruption_type": "transposition", "original_ocr": "ISALM", "ground_truth": "ISLAM"}
+{"sample_id": "syn_ktp_0066", "field_type": "marital", "corruption_type": "whitespace", "original_ocr": "BELUM  KAWIN", "ground_truth": "BELUM KAWIN"}
+{"sample_id": "syn_ktp_0067", "field_type": "marital", "corruption_type": "confusion", "original_ocr": "BELUM KAW1N", "ground_truth": "BELUM KAWIN"}
+{"sample_id": "syn_ktp_0068", "field_type": "marital", "corruption_type": "whitespace", "original_ocr": "BELUM  KAWIN", "ground_truth": "BELUM KAWIN"}
+{"sample_id": "syn_ktp_0069", "field_type": "marital", "corruption_type": "whitespace", "original_ocr": "BELUM  KAWIN", "ground_truth": "BELUM KAWIN"}
+{"sample_id": "syn_ktp_0070", "field_type": "marital", "corruption_type": "confusion", "original_ocr": "BELUM KAW1N", "ground_truth": "BELUM KAWIN"}
+{"sample_id": "syn_ktp_0071", "field_type": "occupation", "corruption_type": "missing", "original_ocr": "KRYAWAN SWASTA", "ground_truth": "KARYAWAN SWASTA"}
+{"sample_id": "syn_ktp_0072", "field_type": "occupation", "corruption_type": "transposition", "original_ocr": "KARYAWAN SWASAT", "ground_truth": "KARYAWAN SWASTA"}
+{"sample_id": "syn_ktp_0073", "field_type": "occupation", "corruption_type": "whitespace", "original_ocr": "KARYAWANSWASTA", "ground_truth": "KARYAWAN SWASTA"}
+{"sample_id": "syn_ktp_0074", "field_type": "occupation", "corruption_type": "confusion", "original_ocr": "KARYAWAN 5WASTA", "ground_truth": "KARYAWAN SWASTA"}
+{"sample_id": "syn_ktp_0075", "field_type": "occupation", "corruption_type": "confusion", "original_ocr": "KARYAWAN SWA5TA", "ground_truth": "KARYAWAN SWASTA"}
+{"sample_id": "syn_ktp_0076", "field_type": "nationality", "corruption_type": "whitespace", "original_ocr": " WNI ", "ground_truth": "WNI"}
+{"sample_id": "syn_ktp_0077", "field_type": "nationality", "corruption_type": "transposition", "original_ocr": "NWI", "ground_truth": "WNI"}
+{"sample_id": "syn_ktp_0078", "field_type": "nationality", "corruption_type": "confusion", "original_ocr": "WN1", "ground_truth": "WNI"}
+{"sample_id": "syn_ktp_0079", "field_type": "nationality", "corruption_type": "transposition", "original_ocr": "NWI", "ground_truth": "WNI"}
+{"sample_id": "syn_ktp_0080", "field_type": "nationality", "corruption_type": "confusion", "original_ocr": "WN1", "ground_truth": "WNI"}
