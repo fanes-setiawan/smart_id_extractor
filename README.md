@@ -45,7 +45,7 @@ Add `smart_id_extractor` to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  smart_id_extractor: ^1.2.1
+  smart_id_extractor: ^1.2.2
 ```
 
 or run:
@@ -93,6 +93,8 @@ dependencies {
 ---
 
 ### 🍏 iOS
+
+> Supports both **CocoaPods** and **Swift Package Manager (SPM)** (iOS 12.0+, Swift 5.9).
 
 1. Set iOS Deployment Target to **15.5.0** or newer in `ios/Podfile`:
 

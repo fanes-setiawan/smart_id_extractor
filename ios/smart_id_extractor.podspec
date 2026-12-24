@@ -13,7 +13,7 @@ A Flutter plugin for document extraction and validation.
   s.license          = { :file => '../LICENSE' }
   s.author           = { 'Your Company' => 'email@example.com' }
   s.source           = { :path => '.' }
-  s.source_files = 'Classes/**/*'
+  s.source_files = 'smart_id_extractor/Sources/smart_id_extractor/**/*'
   s.dependency 'Flutter'
   s.platform = :ios, '12.0'
 

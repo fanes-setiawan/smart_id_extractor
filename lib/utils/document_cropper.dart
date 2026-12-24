@@ -27,7 +27,7 @@ class DocumentCropper {
           await recognizer.processImage(inputImage);
       await recognizer.close();
 
-      return cropDocumentWithRecognizedText(imageFile, type, recognizedText);
+      return await cropDocumentWithRecognizedText(imageFile, type, recognizedText);
     } catch (_) {
       return null;
     }

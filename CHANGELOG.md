@@ -1,3 +1,10 @@
+## 1.2.2
+
+### Static Analysis & iOS Swift Package Manager
+- Fixed returning a `Future` without `await` inside a `try` block in `DocumentCropper.cropDocument`.
+- Added direct `path_provider` and `google_mlkit_text_recognition` dependencies to `example/pubspec.yaml` to resolve `depend_on_referenced_packages` lints.
+- Added Swift Package Manager (SPM) support for iOS (`ios/smart_id_extractor/Package.swift`) and unified the iOS plugin source with CocoaPods under `ios/smart_id_extractor/Sources/smart_id_extractor/SmartIdExtractorPlugin.swift`.
+
 ## 1.2.1
 
 ### KTP Validation & Testing
