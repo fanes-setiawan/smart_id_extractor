@@ -27,6 +27,7 @@ class KtpModel extends Equatable {
   final double addressMatchConfidence;
   final Map<String, double> fieldConfidences;
   final List<String> fieldsNeedingVerification;
+  final bool isStructurallyValid;
   final bool isDukcapilReady;
   final List<String> validationNotes;
 
@@ -57,6 +58,7 @@ class KtpModel extends Equatable {
     this.addressMatchConfidence = 0.0,
     this.fieldConfidences = const {},
     this.fieldsNeedingVerification = const [],
+    this.isStructurallyValid = false,
     this.isDukcapilReady = false,
     this.validationNotes = const [],
   });
@@ -89,6 +91,7 @@ class KtpModel extends Equatable {
         addressMatchConfidence,
         fieldConfidences,
         fieldsNeedingVerification,
+        isStructurallyValid,
         isDukcapilReady,
         validationNotes,
       ];

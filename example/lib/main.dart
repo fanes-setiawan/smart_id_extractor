@@ -1634,26 +1634,135 @@ class _MainScreenState extends State<MainScreen>
             ),
             const SizedBox(height: 12),
             const Divider(color: Color(0xFFE2E8F0)),
-            _buildDetailRow('NIK', model.nik, isBold: true),
-            _buildDetailRow('Nama', model.name),
-            _buildDetailRow('Tempat Lahir', model.placeBirth),
-            _buildDetailRow('Tanggal Lahir', model.birthDay),
-            _buildDetailRow('Jenis Kelamin', model.gender),
-            _buildDetailRow('Alamat', model.address),
+            _buildDetailRow('NIK', model.nik,
+                isBold: true,
+                needsVerification:
+                    model.fieldsNeedingVerification.contains('nik')),
+            _buildDetailRow('Nama', model.name,
+                needsVerification:
+                    model.fieldsNeedingVerification.contains('name')),
+            _buildDetailRow('Tempat Lahir', model.placeBirth,
+                needsVerification:
+                    model.fieldsNeedingVerification.contains('placeBirth')),
+            _buildDetailRow('Tanggal Lahir', model.birthDay,
+                needsVerification:
+                    model.fieldsNeedingVerification.contains('birthDay')),
+            _buildDetailRow('Jenis Kelamin', model.gender,
+                needsVerification:
+                    model.fieldsNeedingVerification.contains('gender')),
+            _buildDetailRow('Alamat', model.address,
+                needsVerification:
+                    model.fieldsNeedingVerification.contains('address')),
             _buildDetailRow(
                 'RT / RW',
                 (model.rt != null || model.rw != null)
                     ? '${model.rt ?? '-'} / ${model.rw ?? '-'}'
-                    : null),
+                    : null,
+                needsVerification:
+                    model.fieldsNeedingVerification.contains('rtRw')),
             _buildDetailRow('Kel / Desa', model.subDistrict),
             _buildDetailRow('Kecamatan', model.district),
-            _buildDetailRow('Kabupaten / Kota', model.city),
-            _buildDetailRow('Provinsi', model.province),
+            _buildDetailRow('Kabupaten / Kota', model.city,
+                needsVerification:
+                    model.fieldsNeedingVerification.contains('city')),
+            _buildDetailRow('Provinsi', model.province,
+                needsVerification:
+                    model.fieldsNeedingVerification.contains('province')),
             _buildDetailRow('Agama', model.religion),
             _buildDetailRow('Status Kawin', model.marital),
             _buildDetailRow('Pekerjaan', model.occupation),
             _buildDetailRow('Kewarganegaraan', model.nationality),
             _buildDetailRow('Berlaku Hingga', model.validUntil),
+            const SizedBox(height: 12),
+            const Divider(color: Color(0xFFE2E8F0)),
+            const SizedBox(height: 6),
+            const Text(
+              'QA Confidence & Verifikasi',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF0F172A),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _buildQaMetricChip('Pipeline', model.pipelineConfidence),
+                _buildQaMetricChip('Text OCR', model.textConfidence),
+                _buildQaMetricChip('Validasi Field', model.fieldValidationConfidence),
+                _buildQaMetricChip('Cocok Wilayah', model.addressMatchConfidence),
+                _buildQaMetricChip('Skor Gabungan', model.confidenceScore),
+              ],
+            ),
+            if (model.fieldsNeedingVerification.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFFBEB),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFFDE68A)),
+                ),
+                child: Text(
+                  'Perlu Verifikasi: ${model.fieldsNeedingVerification.join(', ')}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF92400E),
+                  ),
+                ),
+              ),
+            ],
+            if (model.validationNotes.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              for (final note in model.validationNotes)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: Text(
+                    '• $note',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                ),
+            ],
+            if (model.rawText != null && model.rawText!.trim().isNotEmpty) ...[
+              const SizedBox(height: 8),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const Text(
+                  'Raw OCR Text (Audit)',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF475569),
+                  ),
+                ),
+                children: [
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: SelectableText(
+                      model.rawText!,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontFamily: 'monospace',
+                        color: Color(0xFF334155),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -2278,7 +2387,31 @@ class _MainScreenState extends State<MainScreen>
     );
   }
 
-  Widget _buildDetailRow(String label, String? value, {bool isBold = false}) {
+  Widget _buildQaMetricChip(String label, double value) {
+    final pct = (value * 100).toStringAsFixed(0);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        '$label: $pct%',
+        style: const TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: Color(0xFF334155),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDetailRow(
+    String label,
+    String? value, {
+    bool isBold = false,
+    bool needsVerification = false,
+  }) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -2303,13 +2436,38 @@ class _MainScreenState extends State<MainScreen>
             ),
           ),
           Expanded(
-            child: Text(
-              value ?? '-',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: isBold ? FontWeight.bold : FontWeight.w600,
-                color: const Color(0xFF0F172A),
-              ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Text(
+                    value ?? '-',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: isBold ? FontWeight.bold : FontWeight.w600,
+                      color: const Color(0xFF0F172A),
+                    ),
+                  ),
+                ),
+                if (needsVerification)
+                  Container(
+                    margin: const EdgeInsets.only(left: 6),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF3C7),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Text(
+                      'Verifikasi',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF92400E),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ],
@@ -2548,19 +2706,12 @@ class _MainScreenState extends State<MainScreen>
 
     if (documentType == 'ktp') {
       final cropped = await KtpExtractor.cropImageForKtp(originalFile);
-      KtpModel model = await KtpExtractor.extractKtp(cropped ?? originalFile);
-
-      if (model.nik == null && cropped != null) {
-        final fallbackModel = await KtpExtractor.extractKtp(originalFile);
-        if (fallbackModel.nik != null) {
-          model = fallbackModel;
-          _ktpImage = originalFile;
-        } else {
-          _ktpImage = cropped;
-        }
-      } else {
-        _ktpImage = cropped ?? originalFile;
-      }
+      final KtpModel model = await KtpExtractor.extractKtpWithZoomFallback(
+        primaryImage: cropped ?? originalFile,
+        originalImage: originalFile,
+        options: const KtpValidationOptions(strictReadability: false),
+      );
+      _ktpImage = cropped ?? originalFile;
 
       if (_ktpImage != null) {
         _ktpPhoto = await KtpExtractor.cropKtpPhotoFile(_ktpImage!);

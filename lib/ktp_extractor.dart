@@ -427,6 +427,62 @@ class KtpExtractor {
     return extractFromOcr(recognizedText);
   }
 
+  /// True when extracting [extractedNik] from [rawText] required replacing
+  /// non-digit ambiguous OCR characters (such as O/o -> 0, I/i/l/L/| -> 1).
+  static bool _didNikRequireCharNormalization(
+      String rawText, String extractedNik) {
+    final withoutLabel = rawText.removeKtpLabelPrefix();
+    final digitsWithoutNormalization =
+        withoutLabel.replaceAll(RegExp(r'[^0-9]'), '');
+    return digitsWithoutNormalization != extractedNik;
+  }
+
+  /// Validates `DD-MM-YYYY` calendar correctness and rejects future birth dates.
+  static bool _isValidBirthDate(String? value) {
+    if (value == null) return false;
+    final match = RegExp(r'^(\d{2})-(\d{2})-(\d{4})$').firstMatch(value.trim());
+    if (match == null) return false;
+    final day = int.parse(match.group(1)!);
+    final month = int.parse(match.group(2)!);
+    final year = int.parse(match.group(3)!);
+    if (year < 1900 || month < 1 || month > 12 || day < 1) return false;
+    final bool isLeap =
+        (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+    final daysInMonth = [
+      0,
+      31,
+      isLeap ? 29 : 28,
+      31,
+      30,
+      31,
+      30,
+      31,
+      31,
+      30,
+      31,
+      30,
+      31,
+    ];
+    if (day > daysInMonth[month]) return false;
+    final parsed = DateTime(year, month, day);
+    return !parsed.isAfter(DateTime.now());
+  }
+
+  /// Critical identity and administrative address fields required for automated
+  /// Dukcapil submission without manual review.
+  static const Set<String> _criticalDukcapilFields = {
+    'nik',
+    'name',
+    'placeBirth',
+    'birthDay',
+    'gender',
+    'address',
+    'subDistrict',
+    'district',
+    'city',
+    'province',
+  };
+
   /// True when [candidate] should replace [current] as the NIK.
   static bool _preferNik(String? current, String candidate) =>
       current == null || (!current.isPlausibleNik && candidate.isPlausibleNik);
@@ -565,6 +621,40 @@ class KtpExtractor {
       return (value: fuzzy, repaired: true);
     }
     return (value: null, repaired: false);
+  }
+
+  /// Normalizes marital status OCR text without flipping BELMKAWIN / BEL LMKAWIN into KAWIN.
+  static String? _normalizeMarital(String raw) {
+    final cleaned =
+        raw.removeKtpLabelPrefix().cleanKtpValue().toUpperCase().trim();
+    if (cleaned.isEmpty) return null;
+    if (cleaned.contains('BEKERJA') || cleaned.contains('PEKERJAAN')) {
+      return null;
+    }
+
+    if (cleaned.contains('BELUM KAWIN') ||
+        cleaned.contains('BELUMKAWIN') ||
+        cleaned.contains('BELUM KAW') ||
+        RegExp(r'\b(BELUM|BELM|BEL\s*LM|BLM)\s*KAW').hasMatch(cleaned) ||
+        (cleaned.contains('BELUM') && !cleaned.contains('BEKERJA'))) {
+      return 'BELUM KAWIN';
+    }
+    if (cleaned.contains('CERAI MATI')) return 'CERAI MATI';
+    if (cleaned.contains('CERAI HIDUP')) return 'CERAI HIDUP';
+
+    // Guard: never fall back to KAWIN when preceded by BEL/BELM/BLM prefix typo
+    if (RegExp(r'\b(?:BEL|BELM|BLM)\w{0,3}\s*KAW').hasMatch(cleaned)) {
+      return null;
+    }
+    if (RegExp(r'\bKAWIN\b').hasMatch(cleaned)) {
+      return 'KAWIN';
+    }
+
+    final fuzzy = cleaned.correctWord(_expectedWords[_maritalKey]!);
+    if (fuzzy != null && cleaned.similarityTo(fuzzy) >= 0.72) {
+      return fuzzy;
+    }
+    return null;
   }
 
   /// Estimates 2D KTP layout anchors (value column X and identity text column max X)
@@ -788,6 +878,9 @@ class KtpExtractor {
           final candidate = text.toNikCandidate();
           if (candidate != null && _preferNik(nik, candidate)) {
             nik = candidate;
+            if (_didNikRequireCharNormalization(text, candidate)) {
+              repairedFields.add('nik');
+            }
             recordLineConfidence('nik', line);
           } else if (lowerText.contains('nik')) {
             final inlineLines = recognizedText.findInlineLines(
@@ -807,6 +900,10 @@ class KtpExtractor {
                 extractedNik.length == 16 &&
                 _preferNik(nik, extractedNik)) {
               nik = extractedNik;
+              if (lineText != null &&
+                  _didNikRequireCharNormalization(lineText, extractedNik)) {
+                repairedFields.add('nik');
+              }
               recordLineConfidence('nik', line, inlineLines);
             }
           }
@@ -907,7 +1004,10 @@ class KtpExtractor {
           String rawPlace = lineText;
           if (dateCandidate != null) {
             rawPlace = rawPlace
-                .replaceAll(RegExp(r'\d{1,2}[\-\/\.]\d{1,2}[\-\/\.]\d{4}'), '')
+                .replaceAll(
+                    RegExp(
+                        r'\d{1,2}[\-\/\.]\d{1,2}[\-\/\.\s]\d{4}|\d{1,2}[\-\/\.\s]\d{1,2}[\-\/\.]\d{4}'),
+                    '')
                 .replaceAll(',', '')
                 .trim();
           } else {
@@ -924,24 +1024,33 @@ class KtpExtractor {
             }
           }
 
-          // Bersihkan sisa-sisa label OCR typo seperti "/TAL LAHIR", "VTAL LAHIR", "GL LAHIR", "QL LAHIRP", "TGL LAHIR", "LAHIR"
+          // Bersihkan sisa-sisa label OCR typo seperti "/TAL LAHIR", "VTAL LAHIR", "GL LAHIR", "QL LAHIRP", "GILAHIR", "GLAHI", "TGL LAHIR", "LAHIR"
+          // Catatan: 'gi'/'gl' tanpa 'lahir'/'lahi' hanya dihapus jika diikuti pemisah agar kota seperti GIANYAR/GLAGAH tidak terpotong.
           rawPlace = rawPlace
               .replaceFirst(
                   RegExp(
-                      r'^[\/\\\:\s\.\-]*(vtal|vial|vital|tal|tgilahir|tglahir|qgl|qil|ql|igl|gl|tgl|tgi|tempat|lahir|tgllahir|tempat\/tgl)+[\s\.\:\/\-–]*(lahir[pP\:\.\-\s]*)?[\s\.\:\/\-–pP]*',
+                      r'^[\/\\\:\s\.\-]*(?:vtal|vial|vital|tal|tgilahir|tglahir|tgilahi|tglahi|gilahir|glahir|gilahi|glahi|qgl|qil|ql|igl|tgl|tgi|tempat|lahir|tgllahir|tempat\/tgl|(?:gi|gl)(?=[\s\.\:\/\-–]))+[\s\.\:\/\-–]*(?:lahir[pP\:\.\-\s]*|lahi[pP\:\.\-\s]*)?[\s\.\:\/\-–pP]*',
                       caseSensitive: false),
                   '')
               .trim();
-          // Tangani jika kata 'lahir', 'tgilahir', atau 'lahil' masih menempel di awal kata tempat lahir (misal: "LAHIRJAKARTA")
+          // Tangani jika kata 'lahir', 'tgilahir', 'gilahir', 'glahi', atau 'lahil' masih menempel di awal kata tempat lahir
           rawPlace = rawPlace
               .replaceFirst(
-                  RegExp(r'^(tgilahir|tglahir|lahil|lahir)[pP\s\.\:]*',
+                  RegExp(
+                      r'^(?:tgilahir|tglahir|tgilahi|tglahi|gilahir|glahir|gilahi|glahi|lahil|lahir|lahi)[pP\s\.\:]*',
                       caseSensitive: false),
                   '')
               .trim();
 
           // Validasi agar bukan hanya sisa kata "LAHIR" atau "TAL LAHIR"
-          final cleanCandidate = rawPlace.cleanKtpValue().toUpperCase();
+          var cleanCandidate = rawPlace.cleanKtpValue().toUpperCase();
+          // Strip isolated trailing single-digit artifact only when a birth date was also present on the same row
+          if (dateCandidate != null &&
+              RegExp(r'^[A-Z][A-Z\s\.\-]{2,}\s+\d$').hasMatch(cleanCandidate)) {
+            cleanCandidate =
+                cleanCandidate.replaceFirst(RegExp(r'\s+\d$'), '').trim();
+            ambiguousFields.add('placeBirth');
+          }
           if (cleanCandidate.isNotEmpty &&
               cleanCandidate != 'LAHIR' &&
               !cleanCandidate.contains('TAL LAHIR') &&
@@ -1053,7 +1162,7 @@ class KtpExtractor {
           if (cleaned.isNotEmpty &&
               !cleaned.toLowerCase().startsWith('alamat') &&
               cleaned.length >= 3) {
-            // Cek apakah baris alamat berlanjut ke baris tepat di bawahnya sebelum RT/RW
+            // Cek apakah baris alamat berlanjut ke baris tepat di bawahnya sebelum RT/RW / Kel/Desa
             final anchorLine =
                 inlineLines.isNotEmpty ? inlineLines.last : line;
             final contLine = recognizedText.findNextRowValue(
@@ -1064,14 +1173,25 @@ class KtpExtractor {
             if (contLine != null) {
               final contClean = contLine.text.cleanKtpValue();
               final contUpper = contClean.toUpperCase();
+              final bool looksLikeRtRwNoise =
+                  contClean.parseRtRwCandidate() != null ||
+                  contClean.parseRtRwPartial() != null ||
+                  RegExp(r'^[\#\*\-\.\:\|\s]*\d{3,6}\b').hasMatch(contUpper) ||
+                  RegExp(r'\d{1,3}\s*[\/\\\|\:\-\.#]\s*\d{1,3}')
+                      .hasMatch(contUpper) ||
+                  RegExp(r'^[\#\|\/\-\:\.]+\s*\d+').hasMatch(contUpper);
+              final bool matchesRegionOrOtherField =
+                  (subDistrict != null && contUpper == subDistrict) ||
+                  (district != null && contUpper == district) ||
+                  RegExp(
+                    r'\b(RT|RW|KEL|DESA|KECAMATAN|KECAMALAN|AGAMA|STATUS|PEKERJAAN|BERLAKU|GOL|DARAH|SEUMUR)\b',
+                  ).hasMatch(contUpper);
               if (contClean.isNotEmpty &&
-                  contClean.parseRtRwCandidate() == null &&
-                  contClean.parseRtRwPartial() == null &&
-                  contClean.toBirthDateCandidate() == null &&
-                  !RegExp(
-                    r'\b(RT|RW|KEL|DESA|KECAMATAN|AGAMA|STATUS|PEKERJAAN|BERLAKU)\b',
-                  ).hasMatch(contUpper)) {
-                cleaned = '$cleaned $contClean'.replaceAll(RegExp(r'\s+'), ' ').trim();
+                  !looksLikeRtRwNoise &&
+                  !matchesRegionOrOtherField &&
+                  contClean.toBirthDateCandidate() == null) {
+                cleaned =
+                    '$cleaned $contClean'.replaceAll(RegExp(r'\s+'), ' ').trim();
               }
             }
             address = cleaned;
@@ -1315,24 +1435,7 @@ class KtpExtractor {
               recognizedText.findAndClean(line, 'status perkawinan') ??
               recognizedText.findAndClean(line, 'perkawinan') ??
               text;
-          final cleaned =
-              lineText.removeKtpLabelPrefix().cleanKtpValue().toUpperCase();
-          if (cleaned.contains('BELUM KAWIN') ||
-              cleaned.contains('BELUMKAWIN') ||
-              (cleaned.contains('BELUM') && !cleaned.contains('BEKERJA'))) {
-            marital = 'BELUM KAWIN';
-          } else if (cleaned.contains('CERAI MATI')) {
-            marital = 'CERAI MATI';
-          } else if (cleaned.contains('CERAI HIDUP')) {
-            marital = 'CERAI HIDUP';
-          } else if (cleaned.contains('KAWIN')) {
-            marital = 'KAWIN';
-          } else {
-            marital = lineText
-                .removeKtpLabelPrefix()
-                .cleanKtpValue()
-                .correctWord(_expectedWords[_maritalKey]!);
-          }
+          marital = _normalizeMarital(lineText);
           if (marital != null) {
             recordLineConfidence('marital', line, inlineLines);
           }
@@ -1422,22 +1525,35 @@ class KtpExtractor {
             line,
             maxRight: layout.textColumnMaxRight,
           );
-          final lineText = recognizedText.findKtpFieldValue(
-                line,
-                'berlaku hingga',
-                valueColumnLeft: layout.valueColumnLeft,
-                maxRight: layout.textColumnMaxRight,
-              ) ??
-              recognizedText.findAndClean(line, 'berlaku hingga') ??
-              recognizedText.findAndClean(line, 'berlaku');
-          if (lineText != null) {
-            validUntil = _normalizeValidUntil(lineText);
-            if (validUntil != null) {
-              recordLineConfidence('validUntil', line, inlineLines);
+          if (text.toUpperCase().contains('SEUMUR')) {
+            validUntil = 'SEUMUR HIDUP';
+            recordLineConfidence('validUntil', line, inlineLines);
+          } else {
+            final lineText = recognizedText.findKtpFieldValue(
+                  line,
+                  'berlaku hingga',
+                  valueColumnLeft: layout.valueColumnLeft,
+                  maxRight: layout.textColumnMaxRight,
+                  allowNextRow: false,
+                ) ??
+                recognizedText.findKtpFieldValue(
+                  line,
+                  'hingga',
+                  valueColumnLeft: layout.valueColumnLeft,
+                  maxRight: layout.textColumnMaxRight,
+                  allowNextRow: false,
+                ) ??
+                recognizedText.findAndClean(line, 'berlaku hingga') ??
+                recognizedText.findAndClean(line, 'berlaku');
+            if (lineText != null) {
+              validUntil = _normalizeValidUntil(lineText);
+              if (validUntil != null) {
+                recordLineConfidence('validUntil', line, inlineLines);
+              }
             }
           }
           if (kDebugMode) {
-            print('ValidUntil extracted: $validUntil from $lineText');
+            print('ValidUntil extracted: $validUntil');
           }
         }
       }
@@ -1462,6 +1578,45 @@ class KtpExtractor {
       } else if (RegExp(r'\bWNA\b').hasMatch(upperText)) {
         nationality = 'WNA';
         fallbackDerivedFields.add('nationality');
+      }
+    }
+
+    // 0. Fallback NIK scanning across all lines SEBELUM dekode birthDay/gender dari NIK
+    if (nik == null || nik.isEmpty) {
+      for (final block in recognizedText.blocks) {
+        for (final line in block.lines) {
+          if (_isOutsideTextColumn(line, layout)) continue;
+          final cand = line.text.toNikCandidate();
+          if (cand != null) {
+            nik = cand;
+            if (_didNikRequireCharNormalization(line.text, cand)) {
+              repairedFields.add('nik');
+            }
+            recordLineConfidence('nik', line);
+            break;
+          }
+        }
+        if (nik != null) break;
+      }
+
+      // Jika masih null, fallback scanning baris yang memiliki 16 digit menggunakan filterNumbersOnly legacy
+      if (nik == null || nik.isEmpty) {
+        for (final block in recognizedText.blocks) {
+          for (final line in block.lines) {
+            if (_isOutsideTextColumn(line, layout)) continue;
+            final digits = line.text.filterNumbersOnly();
+            if (digits.length == 16) {
+              nik = digits;
+              fallbackDerivedFields.add('nik');
+              if (_didNikRequireCharNormalization(line.text, digits)) {
+                repairedFields.add('nik');
+              }
+              recordLineConfidence('nik', line);
+              break;
+            }
+          }
+          if (nik != null) break;
+        }
       }
     }
 
@@ -1673,23 +1828,9 @@ class KtpExtractor {
       for (final block in recognizedText.blocks) {
         for (final line in block.lines) {
           if (_isOutsideTextColumn(line, layout)) continue;
-          final upperLine = line.text.toUpperCase();
-          if (upperLine.contains('BEKERJA') ||
-              upperLine.contains('PEKERJAAN')) {
-            continue;
-          }
-          if (upperLine.contains('BELUM KAWIN') ||
-              upperLine.contains('BELUMKAWIN') ||
-              upperLine.contains('BELUM KAW')) {
-            marital = 'BELUM KAWIN';
-          } else if (upperLine.contains('CERAI MATI')) {
-            marital = 'CERAI MATI';
-          } else if (upperLine.contains('CERAI HIDUP')) {
-            marital = 'CERAI HIDUP';
-          } else if (RegExp(r'\bKAWIN\b').hasMatch(upperLine)) {
-            marital = 'KAWIN';
-          }
-          if (marital != null) {
+          final candMarital = _normalizeMarital(line.text);
+          if (candMarital != null) {
+            marital = candMarital;
             fallbackDerivedFields.add('marital');
             break;
           }
@@ -1699,39 +1840,6 @@ class KtpExtractor {
     }
 
     // Post-processing fallback:
-    // 0. Fallback NIK scanning across all lines jika belum tertangkap
-    if (nik == null || nik.isEmpty) {
-      for (final block in recognizedText.blocks) {
-        for (final line in block.lines) {
-          if (_isOutsideTextColumn(line, layout)) continue;
-          final cand = line.text.toNikCandidate();
-          if (cand != null) {
-            nik = cand;
-            recordLineConfidence('nik', line);
-            break;
-          }
-        }
-        if (nik != null) break;
-      }
-
-      // Jika masih null, fallback scanning baris yang memiliki 16 digit menggunakan filterNumbersOnly legacy
-      if (nik == null || nik.isEmpty) {
-        for (final block in recognizedText.blocks) {
-          for (final line in block.lines) {
-            if (_isOutsideTextColumn(line, layout)) continue;
-            final digits = line.text.filterNumbersOnly();
-            if (digits.length == 16) {
-              nik = digits;
-              fallbackDerivedFields.add('nik');
-              recordLineConfidence('nik', line);
-              break;
-            }
-          }
-          if (nik != null) break;
-        }
-      }
-    }
-
     // 1. Fallback Tanggal Lahir: HANYA dari baris berlabel Tempat/Tgl Lahir (bukan tanggal tanda tangan/berlaku hingga)
     if (birthDay == null || birthDay.isEmpty) {
       for (final block in recognizedText.blocks) {
@@ -1906,13 +2014,15 @@ class KtpExtractor {
               !uLine.startsWith('PEKERJAAN') &&
               !uLine.startsWith('KEWARGA') &&
               !uLine.startsWith('BERLAKU')) {
-            if (uLine.contains('JL.') ||
-                uLine.contains('JALAN') ||
-                uLine.contains('DUSUN') ||
-                uLine.contains('KAMPUNG') ||
-                uLine.contains('BLOK') ||
-                uLine.contains('GANG') ||
-                RegExp(r'\b(DSN|KP|GG)\.?\b').hasMatch(uLine)) {
+            final bool matchesAddressKeyword = RegExp(
+              r'\b(JL|JALAN|DUSUN|KAMPUNG|BLOK|GANG|DSN|KP|GG)\b',
+            ).hasMatch(uLine);
+            final bool alreadyUsedOtherField =
+                (occupation != null && uLine == occupation.toUpperCase()) ||
+                (name != null && uLine == name.toUpperCase()) ||
+                (religion != null && uLine == religion.toUpperCase()) ||
+                (marital != null && uLine == marital.toUpperCase());
+            if (matchesAddressKeyword && !alreadyUsedOtherField) {
               final val = line.text.removeKtpLabelPrefix().cleanKtpValue();
               if (val.isNotEmpty && !val.toUpperCase().startsWith('ALAMAT')) {
                 address = val;
@@ -1960,6 +2070,7 @@ class KtpExtractor {
   static int _modelQualityRank(KtpModel m) {
     int rank = (m.confidenceScore * 100).round();
     if (m.isDukcapilReady) rank += 200;
+    if (m.isStructurallyValid) rank += 100;
     if (m.nik != null && m.nik!.isPlausibleNik) {
       rank += 150;
       if (m.birthDay != null && m.birthDay!.isNotEmpty) {
@@ -2059,6 +2170,16 @@ class KtpExtractor {
               a.startsWith(bestAddress.toUpperCase()))) {
         passConflicts.add('address');
       }
+
+      // Prioritaskan SEUMUR HIDUP bila ditemukan di pass valid mana pun
+      final hasSeumurHidup = candidates.any(
+        (c) => c.validUntil?.toUpperCase().trim() == 'SEUMUR HIDUP',
+      );
+      if (hasSeumurHidup &&
+          best.validUntil != null &&
+          best.validUntil!.toUpperCase().trim() != 'SEUMUR HIDUP') {
+        best = _reFinalizeWithOverrides(best, validUntil: 'SEUMUR HIDUP');
+      }
     }
 
     if (passConflicts.isNotEmpty) {
@@ -2106,10 +2227,20 @@ class KtpExtractor {
     return a;
   }
 
+  static List<String> _carryPersistentWarnings(List<String> notes) {
+    return notes
+        .where((n) =>
+            n.startsWith('Peringatan: NIK hasil') ||
+            n.startsWith('Peringatan: Tanggal lahir diisi') ||
+            n.startsWith('Peringatan: Kandidat '))
+        .toList();
+  }
+
   static KtpModel _reFinalizeWithOverrides(
     KtpModel m, {
     String? name,
     String? address,
+    String? validUntil,
     Set<String> extraNeedsVerification = const {},
     List<String> extraNotes = const [],
   }) {
@@ -2117,6 +2248,10 @@ class KtpExtractor {
       ...m.fieldsNeedingVerification,
       ...extraNeedsVerification,
     };
+    final carriedNotes = [
+      ..._carryPersistentWarnings(m.validationNotes),
+      ...extraNotes,
+    ];
     return _finalizeModel(
       nik: m.nik,
       name: name ?? m.name,
@@ -2134,12 +2269,12 @@ class KtpExtractor {
       marital: m.marital,
       occupation: m.occupation,
       nationality: m.nationality,
-      validUntil: m.validUntil,
+      validUntil: validUntil ?? m.validUntil,
       bloodType: m.bloodType,
       rawText: m.rawText,
       ocrLineConfidences: m.fieldConfidences,
       extraNeedsVerification: mergedVerify,
-      extraNotes: extraNotes,
+      extraNotes: carriedNotes,
     );
   }
 
@@ -2212,12 +2347,29 @@ class KtpExtractor {
           primary.address!.trim() == fallback.address!.trim()) {
         continue;
       }
-      if (flag == 'name' || flag == 'address' || flag == 'birthDay' || flag == 'gender') {
+      if (flag == 'nik' ||
+          flag == 'name' ||
+          flag == 'placeBirth' ||
+          flag == 'birthDay' ||
+          flag == 'gender' ||
+          flag == 'address' ||
+          flag == 'province' ||
+          flag == 'city') {
         preservedFlags.add(flag);
       }
     }
 
     // Tandai konflik jika kedua pass memberikan kandidat non-kosong yang berbeda
+    if (primary.nik != null &&
+        primary.nik!.trim().isNotEmpty &&
+        fallback.nik != null &&
+        fallback.nik!.trim().isNotEmpty &&
+        primary.nik!.trim() != fallback.nik!.trim()) {
+      preservedFlags.add('nik');
+      conflictNotes.add(
+          'Peringatan: Kandidat NIK berbeda antar pass OCR; perlu verifikasi');
+    }
+
     if (primary.name != null &&
         primary.name!.trim().isNotEmpty &&
         fallback.name != null &&
@@ -2227,6 +2379,17 @@ class KtpExtractor {
       preservedFlags.add('name');
       conflictNotes.add(
           'Peringatan: Kandidat nama berbeda antar pass OCR; perlu verifikasi');
+    }
+
+    if (primary.placeBirth != null &&
+        primary.placeBirth!.trim().isNotEmpty &&
+        fallback.placeBirth != null &&
+        fallback.placeBirth!.trim().isNotEmpty &&
+        primary.placeBirth!.toUpperCase().trim() !=
+            fallback.placeBirth!.toUpperCase().trim()) {
+      preservedFlags.add('placeBirth');
+      conflictNotes.add(
+          'Peringatan: Kandidat tempat lahir berbeda antar pass OCR; perlu verifikasi');
     }
 
     final String? mergedAddress =
@@ -2250,6 +2413,8 @@ class KtpExtractor {
         fallback.birthDay!.trim().isNotEmpty &&
         primary.birthDay!.trim() != fallback.birthDay!.trim()) {
       preservedFlags.add('birthDay');
+      conflictNotes.add(
+          'Peringatan: Kandidat tanggal lahir berbeda antar pass OCR; perlu verifikasi');
     }
 
     if (primary.gender != null &&
@@ -2258,7 +2423,22 @@ class KtpExtractor {
         fallback.gender!.trim().isNotEmpty &&
         primary.gender!.trim() != fallback.gender!.trim()) {
       preservedFlags.add('gender');
+      conflictNotes.add(
+          'Peringatan: Kandidat jenis kelamin berbeda antar pass OCR; perlu verifikasi');
     }
+
+    String? mergedValidUntil;
+    if (primary.validUntil?.toUpperCase().trim() == 'SEUMUR HIDUP' ||
+        fallback.validUntil?.toUpperCase().trim() == 'SEUMUR HIDUP') {
+      mergedValidUntil = 'SEUMUR HIDUP';
+    } else {
+      mergedValidUntil = pickNonEmpty(primary.validUntil, fallback.validUntil);
+    }
+
+    final carriedNotes = [
+      ..._carryPersistentWarnings(primary.validationNotes),
+      ...conflictNotes,
+    ];
 
     return _finalizeModel(
       nik: mergedNik,
@@ -2277,12 +2457,12 @@ class KtpExtractor {
       marital: pickNonEmpty(primary.marital, fallback.marital),
       occupation: pickNonEmpty(primary.occupation, fallback.occupation),
       nationality: pickNonEmpty(primary.nationality, fallback.nationality),
-      validUntil: pickNonEmpty(primary.validUntil, fallback.validUntil),
+      validUntil: mergedValidUntil,
       bloodType: pickNonEmpty(primary.bloodType, fallback.bloodType),
       rawText: pickNonEmpty(primary.rawText, fallback.rawText),
       ocrLineConfidences: mergedLineConfidences,
       extraNeedsVerification: preservedFlags,
-      extraNotes: conflictNotes,
+      extraNotes: carriedNotes,
     );
   }
 
@@ -2460,7 +2640,15 @@ class KtpExtractor {
     double nikConf = (nik != null && nik.isPlausibleNik)
         ? (ocrLineConfidences['nik'] ?? 0.95)
         : ((nik != null && nik.length == 16) ? 0.50 : 0.0);
-    if (fallbackDerivedFields.contains('nik')) nikConf *= 0.80;
+    if (repairedFields.contains('nik') || fallbackDerivedFields.contains('nik')) {
+      nikConf = min(nikConf, 0.65);
+      needsVerification.add('nik');
+      notes.add(
+          'Peringatan: NIK hasil normalisasi/fallback OCR; perlu verifikasi');
+    }
+    if (extraNeedsVerification.contains('nik')) {
+      nikConf = min(nikConf, 0.60);
+    }
     fieldConfidences['nik'] = double.parse(nikConf.clamp(0.0, 1.0).toStringAsFixed(2));
     if (nikConf < 0.70) needsVerification.add('nik');
 
@@ -2476,21 +2664,29 @@ class KtpExtractor {
     double placeConf = baseFieldConf(
         'placeBirth', _isReadableTextField(placeBirth, minLen: 2),
         fallbackVal: 0.88);
+    if (extraNeedsVerification.contains('placeBirth')) {
+      placeConf = min(placeConf, 0.60);
+    }
     fieldConfidences['placeBirth'] =
         double.parse(placeConf.clamp(0.0, 1.0).toStringAsFixed(2));
     if (placeConf < 0.70) needsVerification.add('placeBirth');
 
     double birthConf = baseFieldConf(
-        'birthDay',
-        birthDay != null && RegExp(r'^\d{2}-\d{2}-\d{4}$').hasMatch(birthDay),
+        'birthDay', _isValidBirthDate(birthDay),
         fallbackVal: 0.90);
     if (fallbackDerivedFields.contains('birthDay')) {
       birthConf = min(birthConf, 0.65);
       needsVerification.add('birthDay');
+      notes.add(
+          'Peringatan: Tanggal lahir diisi dari dekode NIK; perlu verifikasi');
     }
     if (birthMismatchNik) {
       birthConf = min(birthConf, 0.45);
       needsVerification.add('birthDay');
+      needsVerification.add('nik');
+    }
+    if (extraNeedsVerification.contains('birthDay')) {
+      birthConf = min(birthConf, 0.60);
     }
     fieldConfidences['birthDay'] =
         double.parse(birthConf.clamp(0.0, 1.0).toStringAsFixed(2));
@@ -2508,6 +2704,10 @@ class KtpExtractor {
     if (genderMismatchNik) {
       genderConf = min(genderConf, 0.45);
       needsVerification.add('gender');
+      needsVerification.add('nik');
+    }
+    if (extraNeedsVerification.contains('gender')) {
+      genderConf = min(genderConf, 0.60);
     }
     fieldConfidences['gender'] =
         double.parse(genderConf.clamp(0.0, 1.0).toStringAsFixed(2));
@@ -2571,6 +2771,7 @@ class KtpExtractor {
             .toStringAsFixed(2));
 
     // Penalize aggregate confidenceScore when core fields need verification or were repaired
+    if (repairedFields.contains('nik')) score -= 0.05;
     if (repairedFields.contains('gender')) score -= 0.05;
     if (extraNeedsVerification.contains('name')) score -= 0.05;
     if (extraNeedsVerification.contains('address')) score -= 0.05;
@@ -2626,10 +2827,26 @@ class KtpExtractor {
             .toStringAsFixed(2));
 
     final double confidenceScore = score.clamp(0.0, 1.0);
-    final bool isDukcapilReady = (nik != null && nik.isPlausibleNik) &&
-        (name != null && name.isNotEmpty) &&
-        (birthDay != null && birthDay.isNotEmpty) &&
-        (gender != null && gender.isNotEmpty);
+    final bool isStructurallyValid = (nik != null && nik.isPlausibleNik) &&
+        _isReadableTextField(name, minLen: 2) &&
+        _isValidBirthDate(birthDay) &&
+        (gender == 'LAKI-LAKI' || gender == 'PEREMPUAN');
+    final bool hasAllMandatoryFields = isStructurallyValid &&
+        _isReadableTextField(placeBirth, minLen: 2) &&
+        _isReadableTextField(address, minLen: 3) &&
+        _isReadableTextField(subDistrict, minLen: 3) &&
+        _isReadableTextField(district, minLen: 3) &&
+        !_isInvalidCityValue(city) &&
+        _isReadableTextField(province, minLen: 3);
+    final bool hasCriticalVerificationNeeds =
+        _criticalDukcapilFields.any(needsVerification.contains);
+    final bool hasCrossFieldMismatch =
+        genderMismatchNik || birthMismatchNik || provinceMismatchNik;
+    final bool isDukcapilReady = hasAllMandatoryFields &&
+        !hasCriticalVerificationNeeds &&
+        !hasCrossFieldMismatch;
+
+    final List<String> dedupedNotes = notes.toSet().toList();
 
     if (kDebugMode) {
       print('========================================');
@@ -2656,6 +2873,7 @@ class KtpExtractor {
       print('Field Validation: ${(fieldValidationConfidence * 100).toStringAsFixed(1)}%');
       print('Address Match: ${(addressMatchConfidence * 100).toStringAsFixed(1)}%');
       print('Needs Verification: ${needsVerification.toList()}');
+      print('Structurally Valid: $isStructurallyValid');
       print('Dukcapil Ready: $isDukcapilReady');
       print('============= END RESULT ===============');
       print('========================================');
@@ -2688,8 +2906,9 @@ class KtpExtractor {
       addressMatchConfidence: addressMatchConfidence,
       fieldConfidences: Map.unmodifiable(fieldConfidences),
       fieldsNeedingVerification: List.unmodifiable(needsVerification),
+      isStructurallyValid: isStructurallyValid,
       isDukcapilReady: isDukcapilReady,
-      validationNotes: notes,
+      validationNotes: dedupedNotes,
     );
   }
 
@@ -2819,8 +3038,7 @@ class KtpExtractor {
 
     final bool hasName = _isReadableTextField(model.name, minLen: 2);
     final bool hasBirth = _isReadableTextField(model.placeBirth, minLen: 2) &&
-        model.birthDay != null &&
-        RegExp(r'^\d{2}-\d{2}-\d{4}$').hasMatch(model.birthDay!);
+        _isValidBirthDate(model.birthDay);
     final bool hasGender =
         model.gender == 'LAKI-LAKI' || model.gender == 'PEREMPUAN';
     final bool hasAddress = _isReadableTextField(model.address, minLen: 3);
@@ -2902,8 +3120,15 @@ class KtpExtractor {
       if (v != null && v.trim().isNotEmpty) secondaryReadable++;
     }
 
+    // Evaluate photo/OCR readability independently of isDukcapilReady
+    final bool hasLowOcrTextQuality =
+        (model.textConfidence > 0 && model.textConfidence < 0.60) ||
+            (model.fieldValidationConfidence > 0 &&
+                model.fieldValidationConfidence < 0.65) ||
+            (model.pipelineConfidence > 0 && model.pipelineConfidence < 0.80);
+
     if (secondaryReadable < 3 ||
-        !model.isDukcapilReady ||
+        hasLowOcrTextQuality ||
         model.confidenceScore < options.minConfidenceScore) {
       return KtpReadabilityResult(
         isValid: false,

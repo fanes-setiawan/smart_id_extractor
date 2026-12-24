@@ -195,7 +195,16 @@ extension TextLineExt on RecognizedText {
     return buffer.toString().trim();
   }
 
-  bool _rowHasKtpLabel(double centerY, double tolerance, TextLine excludeLine) {
+  bool _rowHasKtpLabel(
+    double centerY,
+    double tolerance,
+    TextLine excludeLine, {
+    double? valueColumnLeft,
+    double? height,
+  }) {
+    final double h = height ?? 20.0;
+    final double leftColThreshold =
+        valueColumnLeft != null ? valueColumnLeft - ((h * 0.8) > 15.0 ? (h * 0.8) : 15.0) : -1;
     for (final block in blocks) {
       for (final other in block.lines) {
         if (identical(other, excludeLine)) continue;
@@ -205,6 +214,11 @@ extension TextLineExt on RecognizedText {
           final trimmed = other.text.trim();
           if (_isPureLabel(trimmed) ||
               trimmed.removeKtpLabelPrefix().length < trimmed.length) {
+            return true;
+          }
+          if (valueColumnLeft != null &&
+              trimmed.isNotEmpty &&
+              other.boundingBox.left < leftColThreshold) {
             return true;
           }
         }
@@ -244,7 +258,15 @@ extension TextLineExt on RecognizedText {
         }
         final centerY =
             (other.boundingBox.top + other.boundingBox.bottom) / 2;
-        if (_rowHasKtpLabel(centerY, rowLabelTol, line)) continue;
+        if (_rowHasKtpLabel(
+          centerY,
+          rowLabelTol,
+          line,
+          valueColumnLeft: valueColumnLeft,
+          height: height,
+        )) {
+          continue;
+        }
         candidates.add(other);
       }
     }
@@ -529,6 +551,8 @@ extension StringExtension on String {
     'kecamalan',
     'pekerjaan',
     'pekeriaan',
+    'berlaku',
+    'hingga',
     'alamat',
     'rt/rwe',
     'rtrwe',
@@ -639,7 +663,8 @@ extension StringExtension on String {
 
   /// Structural Indonesian NIK check:
   /// - 6-digit wilayah (provinsi 11-99)
-  /// - DDMMYY tanggal lahir (DD 1-31 untuk pria, 41-71 untuk wanita karena +40)
+  /// - DDMMYY tanggal lahir (DD 1-31 untuk pria, 41-71 untuk wanita karena +40,
+  ///   dengan batas jumlah hari per bulan)
   /// - Bulan lahir 01-12
   /// - 4-digit nomor urut (tidak boleh 0000)
   ///
@@ -647,14 +672,15 @@ extension StringExtension on String {
   bool get isPlausibleNik {
     if (!RegExp(r'^\d{16}$').hasMatch(this)) return false;
     final int province = int.parse(substring(0, 2));
-    final int day = int.parse(substring(6, 8));
+    final int rawDay = int.parse(substring(6, 8));
     final int month = int.parse(substring(8, 10));
-    final bool dayOk = (day >= 1 && day <= 31) || (day >= 41 && day <= 71);
-    return province >= 11 &&
-        dayOk &&
-        month >= 1 &&
-        month <= 12 &&
-        substring(12) != '0000';
+    final bool dayOk = (rawDay >= 1 && rawDay <= 31) ||
+        (rawDay >= 41 && rawDay <= 71);
+    if (province < 11 || !dayOk || month < 1 || month > 12) return false;
+    if (substring(12) == '0000') return false;
+    final int day = rawDay > 40 ? rawDay - 40 : rawDay;
+    const maxDays = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    return day <= maxDays[month];
   }
 
   /// Normalisasi kandidat tanggal lahir KTP (format DD-MM-YYYY, DD/MM/YYYY, DD.MM.YYYY).
@@ -679,13 +705,16 @@ extension StringExtension on String {
         .replaceAll('|', '1');
 
     // Regex mencocokkan pola tanggal DD-MM-YYYY / DD/MM/YYYY / DD.MM.YYYY
-    final dateRegex = RegExp(r'(\d{1,2})[\-\/\.](\d{1,2})[\-\/\.](\d{4})');
+    // serta variasi spasi tunggal ketika salah satu pemisah terbaca spasi (mis. "14-01 2003").
+    final dateRegex = RegExp(
+      r'(\d{1,2})[\-\/\.](\d{1,2})[\-\/\.\s](\d{4})|(\d{1,2})[\-\/\.\s](\d{1,2})[\-\/\.](\d{4})',
+    );
     final match = dateRegex.firstMatch(normalized);
 
     if (match != null) {
-      final dayStr = match.group(1)!.padLeft(2, '0');
-      final monthStr = match.group(2)!.padLeft(2, '0');
-      final yearStr = match.group(3)!;
+      final dayStr = (match.group(1) ?? match.group(4))!.padLeft(2, '0');
+      final monthStr = (match.group(2) ?? match.group(5))!.padLeft(2, '0');
+      final yearStr = (match.group(3) ?? match.group(6))!;
 
       final day = int.tryParse(dayStr) ?? 0;
       final month = int.tryParse(monthStr) ?? 0;
