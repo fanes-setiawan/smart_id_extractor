@@ -104,7 +104,8 @@ Provinsi : JAWA BARAT
     });
 
     test('Rejects non-document random text', () {
-      const randomText = 'Halo ini adalah dokumen pengantar belanja sayur di supermarket.';
+      const randomText =
+          'Halo ini adalah dokumen pengantar belanja sayur di supermarket.';
       final result = SmartIdExtractor.validateSimFromText(randomText);
 
       expect(result.isValid, isFalse);
@@ -112,7 +113,9 @@ Provinsi : JAWA BARAT
       expect(result.confidence, lessThan(0.5));
     });
 
-    test('Fails validation when requireGolongan is true but no class is detected', () {
+    test(
+        'Fails validation when requireGolongan is true but no class is detected',
+        () {
       const simTextWithoutClass = '''
 SURAT IZIN MENGEMUDI
 DRIVING LICENSE
@@ -130,10 +133,12 @@ BERLAKU S/D 2028
       );
 
       expect(result.isValid, isFalse);
-      expect(result.missingRequirements.any((r) => r.contains('Golongan SIM')), isTrue);
+      expect(result.missingRequirements.any((r) => r.contains('Golongan SIM')),
+          isTrue);
     });
 
-    test('Validates real photo sample with low-contrast header (Veri Vardia)', () {
+    test('Validates real photo sample with low-contrast header (Veri Vardia)',
+        () {
       const realSampleOcr = '''
 INDONESIA
 1005-0304-000388
@@ -157,7 +162,9 @@ KOTA BANDUNG
       expect(result.missingRequirements, isEmpty);
     });
 
-    test('Validates authentic Smart SIM bilingual cards with 16-digit NIK and blood-type traps', () {
+    test(
+        'Validates authentic Smart SIM bilingual cards with 16-digit NIK and blood-type traps',
+        () {
       const smartSimC = '''
 INDONESIA
 SURAT IZIN MENGEMUDI
@@ -194,8 +201,11 @@ BERLAKU S/D / EXPIRES
       expect(res.nomorSim, '3403071401030001');
     });
 
-    test('Supports all official Perpol 5/2021 SIM classes (A, A UMUM, BI, BI UMUM, BII, BII UMUM, C1, C2, D, D1)', () {
-      final samples = <({String expected, String ocrClass, String expectedNorm})>[
+    test(
+        'Supports all official Perpol 5/2021 SIM classes (A, A UMUM, BI, BI UMUM, BII, BII UMUM, C1, C2, D, D1)',
+        () {
+      final samples =
+          <({String expected, String ocrClass, String expectedNorm})>[
         (expected: 'A', ocrClass: 'A', expectedNorm: 'A'),
         (expected: 'A UMUM', ocrClass: 'A UMUM', expectedNorm: 'A UMUM'),
         (expected: 'A UMUM', ocrClass: 'A\nUMUM', expectedNorm: 'A UMUM'),
@@ -236,13 +246,17 @@ METRO JAYA
             expectedGolongan: s.expected,
           ),
         );
-        expect(res.isValid, isTrue, reason: 'Failed for ${s.expected} / ${s.ocrClass}: ${res.failureReason}');
+        expect(res.isValid, isTrue,
+            reason:
+                'Failed for ${s.expected} / ${s.ocrClass}: ${res.failureReason}');
         expect(res.golongan, s.expectedNorm);
         expect(res.isGolonganMatch, isTrue);
       }
     });
 
-    test('Rejects SIM when scanned class differs from registered expectedGolongan', () {
+    test(
+        'Rejects SIM when scanned class differs from registered expectedGolongan',
+        () {
       final mismatchCforA = SmartIdExtractor.validateSimFromText(
         validSimCText,
         options: const SimValidationOptions(
@@ -281,7 +295,9 @@ METRO JAYA
       expect(noneExpected.isGolonganMatch, isNull);
     });
 
-    test('Validates SIM holder name matching KTP across classic and Smart SIM layouts', () {
+    test(
+        'Validates SIM holder name matching KTP across classic and Smart SIM layouts',
+        () {
       const smartSim = '''
 INDONESIA
 SURAT IZIN MENGEMUDI
@@ -343,7 +359,9 @@ BERLAKU S/D 15-07-2024
       expect(spacingRescue.isNameMatch, isTrue);
     });
 
-    test('Rejects SIM when holder name differs from KTP even if SIM class matches', () {
+    test(
+        'Rejects SIM when holder name differs from KTP even if SIM class matches',
+        () {
       final mismatchName = SmartIdExtractor.validateSimFromText(
         validSimText,
         options: const SimValidationOptions(

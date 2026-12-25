@@ -287,9 +287,15 @@ class KtpPreprocessingBenchmark {
     final sharpened = img.convolution(
       decoded,
       filter: [
-        0, -0.25, 0,
-        -0.25, 2.0, -0.25,
-        0, -0.25, 0,
+        0,
+        -0.25,
+        0,
+        -0.25,
+        2.0,
+        -0.25,
+        0,
+        -0.25,
+        0,
       ],
       div: 1,
       offset: 0,
@@ -366,7 +372,8 @@ class KtpPreprocessingBenchmark {
     final DeviceMetadata device =
         await DeviceMetadata.collect(deviceModelOverride: deviceModelOverride);
     final Map<String, dynamic> manifest =
-        jsonDecode(await groundTruthFile.readAsString()) as Map<String, dynamic>;
+        jsonDecode(await groundTruthFile.readAsString())
+            as Map<String, dynamic>;
     final List<dynamic> samples = manifest['samples'] as List<dynamic>;
     final List<SampleResult> results = [];
 

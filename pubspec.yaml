@@ -1,9 +1,29 @@
 name: smart_id_extractor
-description: "Intelligent on-device document extractor and validator for Indonesian KTP, Kartu Keluarga (KK), and Passports with live camera guidance."
-version: 1.2.2
+description: "Intelligent on-device document extractor and validator for Indonesian KTP, Kartu Keluarga (KK), SIM, Surat Sehat, and Passports with live camera guidance."
+version: 1.3.2
 homepage: https://github.com/fanes-setiawan/smart_id_extractor
 repository: https://github.com/fanes-setiawan/smart_id_extractor
 issue_tracker: https://github.com/fanes-setiawan/smart_id_extractor/issues
+documentation: https://github.com/fanes-setiawan/smart_id_extractor#readme
+
+topics:
+  - ocr
+  - ktp
+  - indonesia
+  - mlkit
+  - document-scanner
+
+screenshots:
+  - description: "smart_id_extractor - On-Device Indonesian ID & Passport OCR"
+    path: screenshots/logo.png
+  - description: "Smart KTP Camera Scanner with ID-1 Alignment Viewfinder"
+    path: screenshots/ktp_scanner.jpg
+  - description: "KTP Extraction Results & Verification Readiness Indicators"
+    path: screenshots/ktp_result.jpg
+  - description: "Smart Face Camera Silhouette Alignment Guide"
+    path: screenshots/face_camera.jpg
+  - description: "Multi-Document Stepper Verification Flow"
+    path: screenshots/document_stepper.jpg
 
 environment:
   sdk: '>=3.4.1 <4.0.0'

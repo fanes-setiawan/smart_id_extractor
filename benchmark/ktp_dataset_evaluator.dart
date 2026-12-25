@@ -436,7 +436,13 @@ class KtpEvaluationReport {
   String toSummaryCsv() {
     final buf = StringBuffer();
     buf.writeln('section,metric,matched_or_count,total_or_evaluated,value');
-    buf.writeln(_csvRow(['overview', 'total_samples', totalSamples, totalSamples, totalSamples]));
+    buf.writeln(_csvRow([
+      'overview',
+      'total_samples',
+      totalSamples,
+      totalSamples,
+      totalSamples
+    ]));
     buf.writeln(_csvRow([
       'overview',
       'skipped_samples',
@@ -741,15 +747,14 @@ class KtpDatasetEvaluator {
       final gt = sample.groundTruth[field];
       if (gt == null || gt.trim().isEmpty) return null;
       final gtNorm = normalizeForComparison(gt, field: field);
-      final predNorm =
-          normalizeForComparison(readModelField(model, field) ?? '', field: field);
+      final predNorm = normalizeForComparison(
+          readModelField(model, field) ?? '',
+          field: field);
       return computeCer(gtNorm, predNorm);
     }
 
-    final bool nikFa =
-        model.isDukcapilReady && exactMatches['nik'] == false;
-    final bool nameFa =
-        model.isDukcapilReady && exactMatches['name'] == false;
+    final bool nikFa = model.isDukcapilReady && exactMatches['nik'] == false;
+    final bool nameFa = model.isDukcapilReady && exactMatches['name'] == false;
     final bool placeFa =
         model.isDukcapilReady && exactMatches['placeBirth'] == false;
     final bool birthFa =
@@ -762,7 +767,8 @@ class KtpDatasetEvaluator {
         nikFa || nameFa || placeFa || birthFa || genderFa || addrRegionFa;
 
     final evaluatedCoreFields = kKtpEvalFields
-        .where((f) => kCriticalSafetyFields.contains(f) && exactMatches[f] != null)
+        .where(
+            (f) => kCriticalSafetyFields.contains(f) && exactMatches[f] != null)
         .toList();
     final bool coreAllAccurate = evaluatedCoreFields.isNotEmpty &&
         evaluatedCoreFields.every((f) => exactMatches[f] == true);
@@ -843,9 +849,8 @@ class KtpDatasetEvaluator {
     }
 
     final times = samples.map((s) => s.processingTimeMs).toList()..sort();
-    final double avgTime = times.isEmpty
-        ? 0.0
-        : times.reduce((a, b) => a + b) / times.length;
+    final double avgTime =
+        times.isEmpty ? 0.0 : times.reduce((a, b) => a + b) / times.length;
     final int minTime = times.isEmpty ? 0 : times.first;
     final int maxTime = times.isEmpty ? 0 : times.last;
     final int p95Time = times.isEmpty
@@ -882,8 +887,8 @@ class KtpDatasetEvaluator {
           countWhere((s) => s.fieldExactMatch['gender'] != null),
       addressRegionFalseAcceptanceCount:
           countWhere((s) => s.addressRegionFalseAcceptance),
-      addressRegionEvaluatedCount: countWhere(
-          (s) => kAddressRegionSafetyFields.any((f) => s.fieldExactMatch[f] != null)),
+      addressRegionEvaluatedCount: countWhere((s) =>
+          kAddressRegionSafetyFields.any((f) => s.fieldExactMatch[f] != null)),
       overallCriticalFalseAcceptanceCount:
           countWhere((s) => s.hasAnyCriticalFalseAcceptance),
       falseRejectionReadinessCount:
@@ -946,7 +951,10 @@ class KtpDatasetEvaluator {
   /// - Text fields normalize case and collapse repeated whitespace only.
   static String normalizeForComparison(String raw, {required String field}) {
     final upper = raw.toUpperCase().trim();
-    if (field == 'nik' || field == 'birthDay' || field == 'rt' || field == 'rw') {
+    if (field == 'nik' ||
+        field == 'birthDay' ||
+        field == 'rt' ||
+        field == 'rw') {
       return upper.replaceAll(RegExp(r'\s+'), '');
     }
     return upper.replaceAll(RegExp(r'\s+'), ' ');

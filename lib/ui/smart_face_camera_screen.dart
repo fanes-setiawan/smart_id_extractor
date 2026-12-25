@@ -166,9 +166,8 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
         InputImageRotationValue.fromRawValue(sensorOrientation);
     if (rotation == null) return null;
 
-    final format = Platform.isAndroid
-        ? InputImageFormat.nv21
-        : InputImageFormat.bgra8888;
+    final format =
+        Platform.isAndroid ? InputImageFormat.nv21 : InputImageFormat.bgra8888;
 
     if (Platform.isAndroid && image.planes.length > 1) {
       final WriteBuffer allBytes = WriteBuffer();
@@ -446,7 +445,9 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
 
       final int cropSize = math.min(
         imgWidth,
-        (faceDimension * 1.85).round().clamp(300, math.min(imgWidth, imgHeight)),
+        (faceDimension * 1.85)
+            .round()
+            .clamp(300, math.min(imgWidth, imgHeight)),
       );
 
       int cropX = (faceCenterX - (cropSize / 2.0)).round();
@@ -530,7 +531,6 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _buildTopBar(),
-
             Expanded(
               child: SingleChildScrollView(
                 physics: const ClampingScrollPhysics(),
@@ -539,17 +539,13 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     SizedBox(height: 6.h),
-
                     _buildFaceViewfinderCard(),
-
                     SizedBox(height: 16.h),
-
                     _buildGuidanceCard(),
                   ],
                 ),
               ),
             ),
-
             Container(
               color: Colors.transparent,
               padding: EdgeInsets.fromLTRB(20.w, 8.h, 20.w, 16.h),
@@ -626,7 +622,8 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
 
   Widget _buildFaceViewfinderCard() {
     final double cardWidth = 345.w;
-    final double cardHeight = _capturedFile != null ? cardWidth : cardWidth * 1.18;
+    final double cardHeight =
+        _capturedFile != null ? cardWidth : cardWidth * 1.18;
 
     return Center(
       child: Container(
@@ -637,7 +634,7 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
           borderRadius: BorderRadius.circular(20.r),
           boxShadow: [
             BoxShadow(
-              color: const Color(0xFF002245).withOpacity(0.08),
+              color: const Color(0xFF002245).withValues(alpha: 0.08),
               blurRadius: 16.r,
               offset: Offset(0, 4.h),
             ),
@@ -665,7 +662,6 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
                         : CameraPreview(_controller!),
                   ),
                 ),
-
               if (_capturedFile != null)
                 Image.file(
                   _capturedFile!,
@@ -673,7 +669,6 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
                   width: cardWidth,
                   height: cardHeight,
                 ),
-
               if (_capturedFile == null)
                 IgnorePointer(
                   child: Center(
@@ -682,10 +677,12 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
                         _isFaceAligned
                             ? const Color(0xFF10B981)
                             : (_frameStatus == SmartFaceFrameStatus.offCenter ||
-                                    _frameStatus == SmartFaceFrameStatus.tooFar ||
-                                    _frameStatus == SmartFaceFrameStatus.tooClose)
+                                    _frameStatus ==
+                                        SmartFaceFrameStatus.tooFar ||
+                                    _frameStatus ==
+                                        SmartFaceFrameStatus.tooClose)
                                 ? const Color(0xFFFD990F)
-                                : Colors.white.withOpacity(0.88),
+                                : Colors.white.withValues(alpha: 0.88),
                         BlendMode.srcIn,
                       ),
                       child: Transform.translate(
@@ -705,7 +702,6 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
                     ),
                   ),
                 ),
-
               if (_capturedFile == null)
                 Positioned(
                   bottom: 12.h,
@@ -720,8 +716,8 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
                       ),
                       decoration: BoxDecoration(
                         color: _isFaceAligned
-                            ? const Color(0xFF10B981).withOpacity(0.85)
-                            : Colors.black.withOpacity(0.65),
+                            ? const Color(0xFF10B981).withValues(alpha: 0.85)
+                            : Colors.black.withValues(alpha: 0.65),
                         borderRadius: BorderRadius.circular(20.r),
                       ),
                       child: Row(
@@ -753,10 +749,9 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
                     ),
                   ),
                 ),
-
               if (_isProcessingCapture)
                 Container(
-                  color: Colors.black.withOpacity(0.40),
+                  color: Colors.black.withValues(alpha: 0.40),
                   child: Center(
                     child: Container(
                       width: 68.r,
@@ -816,9 +811,12 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
             ],
           ),
           SizedBox(height: 10.h),
-          _buildGuidelineItem('Posisikan kepala, telinga, leher, dan bahu sejajar dengan garis siluet.'),
-          _buildGuidelineItem('Wajah wajib menghadap lurus ke depan kamera (tidak menoleh atau miring).'),
-          _buildGuidelineItem('Pastikan pencahayaan cukup terang dan posisikan wajah di area kepala hingga garis siluet berubah hijau.'),
+          _buildGuidelineItem(
+              'Posisikan kepala, telinga, leher, dan bahu sejajar dengan garis siluet.'),
+          _buildGuidelineItem(
+              'Wajah wajib menghadap lurus ke depan kamera (tidak menoleh atau miring).'),
+          _buildGuidelineItem(
+              'Pastikan pencahayaan cukup terang dan posisikan wajah di area kepala hingga garis siluet berubah hijau.'),
         ],
       ),
     );
@@ -869,21 +867,20 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: isEnabled
-                ? const Color(0xFFFD990F).withOpacity(0.18)
-                : const Color(0xFFE2E8F0).withOpacity(0.50),
+                ? const Color(0xFFFD990F).withValues(alpha: 0.18)
+                : const Color(0xFFE2E8F0).withValues(alpha: 0.50),
           ),
           padding: EdgeInsets.all(6.w),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 250),
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: isEnabled
-                  ? const Color(0xFFFD990F)
-                  : const Color(0xFFCBD5E1),
+              color:
+                  isEnabled ? const Color(0xFFFD990F) : const Color(0xFFCBD5E1),
               boxShadow: isEnabled
                   ? [
                       BoxShadow(
-                        color: const Color(0xFFFD990F).withOpacity(0.40),
+                        color: const Color(0xFFFD990F).withValues(alpha: 0.40),
                         blurRadius: 14.r,
                         offset: Offset(0, 4.h),
                       ),

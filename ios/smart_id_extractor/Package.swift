@@ -6,7 +6,7 @@ import PackageDescription
 let package = Package(
     name: "smart_id_extractor",
     platforms: [
-        .iOS("12.0")
+        .iOS("15.5")
     ],
     products: [
         .library(name: "smart-id-extractor", targets: ["smart_id_extractor"])

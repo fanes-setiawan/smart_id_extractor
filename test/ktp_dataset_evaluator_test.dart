@@ -21,7 +21,8 @@ void main() {
       expect(samples.first.groundTruth.keys, containsAll(kKtpEvalFields));
     });
 
-    test('conservative normalization never hides NIK or birthDay digit errors', () {
+    test('conservative normalization never hides NIK or birthDay digit errors',
+        () {
       expect(
         KtpDatasetEvaluator.normalizeForComparison('3329091003780012',
             field: 'nik'),
@@ -50,7 +51,9 @@ void main() {
       );
     });
 
-    test('computes exact match, CER, safety false acceptance, false rejection, and exports JSON/CSV', () async {
+    test(
+        'computes exact match, CER, safety false acceptance, false rejection, and exports JSON/CSV',
+        () async {
       final tempDir = await Directory.systemTemp.createTemp('ktp_eval_test_');
       addTearDown(() async {
         if (await tempDir.exists()) {
@@ -189,7 +192,8 @@ void main() {
           addressMatchConfidence: 1.0,
           isStructurallyValid: true,
           isDukcapilReady: true,
-          rawText: 'PROVINSI JAWA TENGAH\nNIK 3326091003780012\nNama CONTOH SATU',
+          rawText:
+              'PROVINSI JAWA TENGAH\nNIK 3326091003780012\nNama CONTOH SATU',
         ),
         'anon_2.jpg': const KtpModel(
           nik: '3326093003780012',
@@ -215,7 +219,8 @@ void main() {
           fieldsNeedingVerification: ['nik', 'birthDay'],
           isStructurallyValid: true,
           isDukcapilReady: false,
-          rawText: 'PROVINSI JAWA TENGAH\nNIK 3326093003780012\nNama CONTOH DUA',
+          rawText:
+              'PROVINSI JAWA TENGAH\nNIK 3326093003780012\nNama CONTOH DUA',
         ),
         'anon_3.jpg': const KtpModel(
           nik: '3326099903780012',
@@ -240,7 +245,8 @@ void main() {
           addressMatchConfidence: 0.80,
           isStructurallyValid: true,
           isDukcapilReady: true,
-          rawText: 'PROVINSI JAWA TENGAH\nNIK 3326099903780012\nNama CONTOH T1GA',
+          rawText:
+              'PROVINSI JAWA TENGAH\nNIK 3326099903780012\nNama CONTOH T1GA',
         ),
         'anon_4.jpg': const KtpModel(
           nik: '3326091003780012',
@@ -266,7 +272,8 @@ void main() {
           fieldsNeedingVerification: ['address'],
           isStructurallyValid: true,
           isDukcapilReady: false,
-          rawText: 'PROVINSI JAWA TENGAH\nNIK 3326091003780012\nNama CONTOH EMPAT',
+          rawText:
+              'PROVINSI JAWA TENGAH\nNIK 3326091003780012\nNama CONTOH EMPAT',
         ),
       };
 
@@ -325,17 +332,18 @@ void main() {
       // Exported JSON + CSV files exist & parse cleanly
       expect(File('${reportDir.path}/ktp_evaluation_report.json').existsSync(),
           isTrue);
-      expect(
-          File('${reportDir.path}/ktp_evaluation_summary.csv').existsSync(),
+      expect(File('${reportDir.path}/ktp_evaluation_summary.csv').existsSync(),
+          isTrue);
+      expect(File('${reportDir.path}/ktp_evaluation_samples.csv').existsSync(),
           isTrue);
       expect(
-          File('${reportDir.path}/ktp_evaluation_samples.csv').existsSync(),
-          isTrue);
-      expect(report.toSummaryCsv(), contains('false_acceptance_nik,1,4,0.2500'));
+          report.toSummaryCsv(), contains('false_acceptance_nik,1,4,0.2500'));
       expect(report.toPerSampleCsv(), contains('anon_003,blur_lowres'));
     });
 
-    test('excludes skipped/unprocessed samples from denominators, redacts NIK from readability errors, and never treats 0.0 confidence as 100%', () async {
+    test(
+        'excludes skipped/unprocessed samples from denominators, redacts NIK from readability errors, and never treats 0.0 confidence as 100%',
+        () async {
       final tempDir = await Directory.systemTemp.createTemp('ktp_eval_edge_');
       addTearDown(() async {
         if (await tempDir.exists()) {
@@ -344,7 +352,8 @@ void main() {
       });
 
       final imagesDir = Directory('${tempDir.path}/images')..createSync();
-      File('${imagesDir.path}/anon_valid.jpg').writeAsBytesSync(const [1, 2, 3]);
+      File('${imagesDir.path}/anon_valid.jpg')
+          .writeAsBytesSync(const [1, 2, 3]);
 
       final manifestFile = File('${tempDir.path}/manifest.json');
       await manifestFile.writeAsString(jsonEncode({

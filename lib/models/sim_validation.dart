@@ -142,4 +142,3 @@ class SimValidationResult extends Equatable {
         failureReason,
       ];
 }
-

@@ -171,7 +171,8 @@ void main() {
       expect(model.confidenceScore, 1.0);
     });
 
-    test('Birth date mismatches NIK adds validationNote without auto-correcting',
+    test(
+        'Birth date mismatches NIK adds validationNote without auto-correcting',
         () {
       final model = _extractSample(
         nik: '3403071401030001', // expected 14-01
@@ -187,7 +188,8 @@ void main() {
       expect(model.confidenceScore, 0.90);
     });
 
-    test('Confidence score at exact 0.80 boundary when both gender and birthDate mismatch',
+    test(
+        'Confidence score at exact 0.80 boundary when both gender and birthDate mismatch',
         () {
       final model = _extractSample(
         nik: '3403071401030001',

@@ -2,3 +2,9 @@
 /experiments/
 /build/
 /.dart_tool/
+/.fvm/
+/hasil_images_sementara/
+/example/integration_test/
+/example/assets/images/ktp.jpg
+
+

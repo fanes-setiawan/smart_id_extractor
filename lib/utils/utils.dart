@@ -82,6 +82,7 @@ Future<File?> cropCameraViewport({
     return null;
   }
 }
+
 class CardCorners {
   final Offset topLeft;
   final Offset topRight;
@@ -120,10 +121,14 @@ class CardCorners {
 
   /// Bounding box enclosing all 4 points.
   Rect get boundingBox {
-    final minX = min(min(topLeft.dx, topRight.dx), min(bottomLeft.dx, bottomRight.dx));
-    final maxX = max(max(topLeft.dx, topRight.dx), max(bottomLeft.dx, bottomRight.dx));
-    final minY = min(min(topLeft.dy, topRight.dy), min(bottomLeft.dy, bottomRight.dy));
-    final maxY = max(max(topLeft.dy, topRight.dy), max(bottomLeft.dy, bottomRight.dy));
+    final minX =
+        min(min(topLeft.dx, topRight.dx), min(bottomLeft.dx, bottomRight.dx));
+    final maxX =
+        max(max(topLeft.dx, topRight.dx), max(bottomLeft.dx, bottomRight.dx));
+    final minY =
+        min(min(topLeft.dy, topRight.dy), min(bottomLeft.dy, bottomRight.dy));
+    final maxY =
+        max(max(topLeft.dy, topRight.dy), max(bottomLeft.dy, bottomRight.dy));
     return Rect.fromLTRB(minX, minY, maxX, maxY);
   }
 
@@ -312,8 +317,9 @@ CardCorners? detectFlexibleKtpCorners(
     }
   }
 
-  final bool isKtpDetected =
-      hasNik || matchedKeywords >= 1 || (fullText.length >= 25 && matchedKeywords >= 1);
+  final bool isKtpDetected = hasNik ||
+      matchedKeywords >= 1 ||
+      (fullText.length >= 25 && matchedKeywords >= 1);
   if (!isKtpDetected) {
     return null;
   }
@@ -377,7 +383,8 @@ CardCorners? detectFlexibleKtpCorners(
       final upper = line.text.toUpperCase();
       if (lineDigits.length == 16 || upper.contains('NIK')) {
         final r = line.boundingBox;
-        final centerPt = transformOffset(Offset(r.left + r.width / 2, r.top + r.height / 2));
+        final centerPt =
+            transformOffset(Offset(r.left + r.width / 2, r.top + r.height / 2));
         nikU = centerPt.dx * cosT + centerPt.dy * sinT;
         nikV = -centerPt.dx * sinT + centerPt.dy * cosT;
         nikHeight = max(r.height.toDouble(), 15.0);
@@ -403,14 +410,16 @@ CardCorners? detectFlexibleKtpCorners(
     final blockText = block.text.toUpperCase();
 
     // Reject blocks from back of KTP
-    if (blockText.contains('KARTU TANDA PENDUDUK') && !blockText.contains('NIK')) {
+    if (blockText.contains('KARTU TANDA PENDUDUK') &&
+        !blockText.contains('NIK')) {
       continue;
     }
 
     // If NIK is detected, filter out blocks from other cards outside the front card's vertical span
     if (nikV != null && nikU != null) {
       final r = block.boundingBox;
-      final centerPt = transformOffset(Offset(r.left + r.width / 2, r.top + r.height / 2));
+      final centerPt =
+          transformOffset(Offset(r.left + r.width / 2, r.top + r.height / 2));
       final double cu = centerPt.dx * cosT + centerPt.dy * sinT;
       final double cv = -centerPt.dx * sinT + centerPt.dy * cosT;
       final double vDiff = cv - nikV;
@@ -453,7 +462,12 @@ CardCorners? detectFlexibleKtpCorners(
           }
         } else {
           final r = line.boundingBox;
-          for (final p in [r.topLeft, r.topRight, r.bottomLeft, r.bottomRight]) {
+          for (final p in [
+            r.topLeft,
+            r.topRight,
+            r.bottomLeft,
+            r.bottomRight
+          ]) {
             final pt = transformOffset(p);
             relevantPoints.add(pt);
             final double u = pt.dx * cosT + pt.dy * sinT;
@@ -478,7 +492,8 @@ CardCorners? detectFlexibleKtpCorners(
 
   for (final block in recognized.blocks) {
     final blockText = block.text.toUpperCase();
-    if (blockText.contains('KARTU TANDA PENDUDUK') && !blockText.contains('NIK')) {
+    if (blockText.contains('KARTU TANDA PENDUDUK') &&
+        !blockText.contains('NIK')) {
       continue;
     }
 
@@ -587,7 +602,8 @@ CardCorners? detectFlexibleKtpCorners(
 
 /// Helper function to perform robust linear regression y = m*x + c
 /// with outlier rejection.
-MapEntry<double, double>? fitRobustLine(List<Offset> points, {bool vertical = false}) {
+MapEntry<double, double>? fitRobustLine(List<Offset> points,
+    {bool vertical = false}) {
   if (points.length < 3) return null;
 
   double sumX = 0, sumY = 0, sumXY = 0, sumX2 = 0;
@@ -809,7 +825,10 @@ CardCorners _detectCardCorners(
     final leftFit = fitRobustLine(leftPts, vertical: true); // x = m*y + c
     final rightFit = fitRobustLine(rightPts, vertical: true); // x = m*y + c
 
-    if (topFit != null && botFit != null && leftFit != null && rightFit != null) {
+    if (topFit != null &&
+        botFit != null &&
+        leftFit != null &&
+        rightFit != null) {
       final double mTop = topFit.key;
       final double cTop = topFit.value;
       final double mBot = botFit.key;
@@ -899,8 +918,9 @@ Future<File?> cropAndDeskewImage(
 
   final double topW = sqrt(pow(corners.topRight.dx - corners.topLeft.dx, 2) +
       pow(corners.topRight.dy - corners.topLeft.dy, 2));
-  final double botW = sqrt(pow(corners.bottomRight.dx - corners.bottomLeft.dx, 2) +
-      pow(corners.bottomRight.dy - corners.bottomLeft.dy, 2));
+  final double botW = sqrt(
+      pow(corners.bottomRight.dx - corners.bottomLeft.dx, 2) +
+          pow(corners.bottomRight.dy - corners.bottomLeft.dy, 2));
   final double maxW = max(topW, botW);
 
   // Preserve full crisp text detail: allow up to 2000 px width and use cubic interpolation
@@ -910,9 +930,12 @@ Future<File?> cropAndDeskewImage(
   final rectified = img.copyRectify(
     parse,
     topLeft: img.Point(corners.topLeft.dx.round(), corners.topLeft.dy.round()),
-    topRight: img.Point(corners.topRight.dx.round(), corners.topRight.dy.round()),
-    bottomLeft: img.Point(corners.bottomLeft.dx.round(), corners.bottomLeft.dy.round()),
-    bottomRight: img.Point(corners.bottomRight.dx.round(), corners.bottomRight.dy.round()),
+    topRight:
+        img.Point(corners.topRight.dx.round(), corners.topRight.dy.round()),
+    bottomLeft:
+        img.Point(corners.bottomLeft.dx.round(), corners.bottomLeft.dy.round()),
+    bottomRight: img.Point(
+        corners.bottomRight.dx.round(), corners.bottomRight.dy.round()),
     toImage: img.Image(width: targetW.round(), height: targetH.round()),
     interpolation: img.Interpolation.cubic,
   );
@@ -933,7 +956,8 @@ Future<File?> cropImage(File imageFile, DetectedObject object) async {
   parse = img.bakeOrientation(parse);
 
   final rawWidth = (object.boundingBox.right - object.boundingBox.left).toInt();
-  final rawHeight = (object.boundingBox.bottom - object.boundingBox.top).toInt();
+  final rawHeight =
+      (object.boundingBox.bottom - object.boundingBox.top).toInt();
 
   // Snug fit: TFLite bounding box already encompasses the card boundaries
   final cropX = object.boundingBox.left.clamp(0, parse.width - 1).toInt();
@@ -1097,7 +1121,7 @@ Future<File?> cropKtpPhoto(File ktpImageFile) async {
 String calculateCheckDigit(String input) {
   const weights = [7, 3, 1];
   int sum = 0;
-  
+
   String cleanInput = input
       .replaceAll('«', '<')
       .replaceAll('»', '<')

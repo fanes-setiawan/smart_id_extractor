@@ -11,10 +11,20 @@ extension TextLineExt on RecognizedText {
     'lahir',
     'tempat/tgl',
     'tempat/tgl lahir',
+    'tempat/tgllahir',
+    'tempatfgl',
+    'tempatfgl lahir',
+    'tempatag',
+    'tempatag lahir',
+    'tempatagl',
+    'tempatagl lahir',
+    'tempatagl lahi',
     'tempattgl',
     'tempattgl lahir',
     'tempat tgl lahir',
     'tempat tgl',
+    'tempat / tgl',
+    'tempat/tgl',
     'jenis',
     'kelamin',
     'jenis kelamin',
@@ -37,6 +47,7 @@ extension TextLineExt on RecognizedText {
     'desa',
     'kecamatan',
     'kecamalan',
+    'kecanatan',
     'kec',
     'kel',
     'agama',
@@ -57,8 +68,19 @@ extension TextLineExt on RecognizedText {
     'gol darah',
   ];
 
+  static final RegExp _gluedTempatLahirRegex = RegExp(
+    r'^tempat\s*[\/\.\-]?\s*(?:tgl|fgl|ag|agl|ig|gl|i|a)?l?\s*lahir\b[\s\:\.\=\-]*',
+    caseSensitive: false,
+  );
+
   static bool _isPureLabel(String text) {
-    final cleaned = text
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return false;
+    if (_gluedTempatLahirRegex.hasMatch(trimmed) &&
+        trimmed.replaceFirst(_gluedTempatLahirRegex, '').trim().isEmpty) {
+      return true;
+    }
+    final cleaned = trimmed
         .toLowerCase()
         .replaceAll(':', '')
         .replaceAll('/', '')
@@ -99,6 +121,41 @@ extension TextLineExt on RecognizedText {
     return lines.isEmpty ? null : lines.first;
   }
 
+  double _estimateHorizontalBaselineSlope() {
+    final List<double> slopes = [];
+    for (final block in blocks) {
+      for (final line in block.lines) {
+        if (line.elements.length < 2) continue;
+        final first = line.elements.first.boundingBox;
+        final last = line.elements.last.boundingBox;
+        final dx =
+            ((last.left + last.right) / 2) - ((first.left + first.right) / 2);
+        if (dx < 140.0) continue;
+        final dy =
+            ((last.top + last.bottom) / 2) - ((first.top + first.bottom) / 2);
+        final slope = dy / dx;
+        if (slope.abs() <= 0.25) {
+          slopes.add(slope);
+        }
+      }
+    }
+    if (slopes.isEmpty) return 0.0;
+    slopes.sort();
+    return slopes[slopes.length ~/ 2].clamp(-0.18, 0.18);
+  }
+
+  static double _projectedCenterY(
+    TextLine anchor,
+    TextLine target,
+    double slope,
+  ) {
+    final anchorY = (anchor.boundingBox.top + anchor.boundingBox.bottom) / 2;
+    if (slope == 0.0) return anchorY;
+    final anchorX = (anchor.boundingBox.left + anchor.boundingBox.right) / 2;
+    final targetX = (target.boundingBox.left + target.boundingBox.right) / 2;
+    return anchorY + slope * (targetX - anchorX);
+  }
+
   /// Returns all non-label [TextLine]s aligned horizontally to the right of [line]
   /// on the same row, sorted left-to-right and stopping before huge horizontal jumps
   /// into the right-side photo/signature area.
@@ -106,24 +163,75 @@ extension TextLineExt on RecognizedText {
     final double top = line.boundingBox.top;
     final double bottom = line.boundingBox.bottom;
     final double height = (bottom - top).abs().clamp(8.0, 200.0);
-    // Gunakan toleransi vertikal yang fleksibel terhadap kemiringan/variasi baris KTP (~50% tinggi teks)
-    final double verticalTolerance = (height * 0.50).clamp(6.0, 20.0);
+    final double slope = _estimateHorizontalBaselineSlope();
+    // Scale tolerance proportionally with font height so high-res rectified cards
+    // (where text height is 60-90px) tolerate residual tilt without losing pairs.
+    final double verticalTolerance =
+        (height * (slope.abs() > 0.005 ? 0.65 : 0.78))
+            .clamp(8.0, height * 0.90);
     final double minLeft = line.boundingBox.left + 5;
-    final double lineCenterY = (top + bottom) / 2;
+    final bool anchorIsGolDarah = line.text.toLowerCase().contains('gol');
+
+    final List<TextLine> labelAnchors = [];
+    for (final block in blocks) {
+      for (final other in block.lines) {
+        if (identical(other, line)) continue;
+        final trimmed = other.text.trim();
+        if (trimmed.isEmpty) continue;
+        final lowerOther = trimmed.toLowerCase();
+        if (lowerOther.contains('gol. darah') ||
+            lowerOther.contains('gol darah')) {
+          continue;
+        }
+        // Restrict labelAnchors to the left label column near [line.left]
+        if ((other.boundingBox.left - line.boundingBox.left).abs() >
+            height * 4.0) {
+          continue;
+        }
+        if (_isPureLabel(trimmed) ||
+            trimmed.removeKtpLabelPrefix().length < trimmed.length) {
+          labelAnchors.add(other);
+        }
+      }
+    }
 
     final List<TextLine> candidates = [];
 
     for (final block in blocks) {
       for (final textLine in block.lines) {
+        if (identical(textLine, line) || textLine.text == line.text) continue;
+        if (textLine.boundingBox.left < minLeft) continue;
+        if (maxRight != null && textLine.boundingBox.left > maxRight) continue;
+        if (_isPureLabel(textLine.text)) continue;
+        if (!anchorIsGolDarah &&
+            RegExp(r'^gol\.?\s*darah', caseSensitive: false)
+                .hasMatch(textLine.text.trim())) {
+          continue;
+        }
+
         final centerY =
             (textLine.boundingBox.bottom + textLine.boundingBox.top) / 2;
-        if ((centerY - lineCenterY).abs() <= verticalTolerance &&
-            textLine.text != line.text &&
-            textLine.boundingBox.left >= minLeft &&
-            (maxRight == null || textLine.boundingBox.left <= maxRight) &&
-            !_isPureLabel(textLine.text)) {
-          candidates.add(textLine);
+        final expectedY = _projectedCenterY(line, textLine, slope);
+        final thisDist = (centerY - expectedY).abs();
+        if (thisDist > verticalTolerance) continue;
+
+        // Nearest-label row ownership: do not steal a token that clearly sits on
+        // an adjacent KTP label row above/below [line].
+        bool ownedByCloserLabel = false;
+        for (final otherLabel in labelAnchors) {
+          if (textLine.boundingBox.left <= otherLabel.boundingBox.left) {
+            continue;
+          }
+          final otherExpectedY = _projectedCenterY(otherLabel, textLine, slope);
+          final otherDist = (centerY - otherExpectedY).abs();
+          if (otherDist + 4.0 < thisDist) {
+            ownedByCloserLabel = true;
+            break;
+          }
         }
+        if (ownedByCloserLabel) continue;
+
+        candidates.add(textLine);
       }
     }
 
@@ -164,8 +272,8 @@ extension TextLineExt on RecognizedText {
     final double h = lineHeight ?? 20.0;
     if (lines.length >= 2) {
       final firstText = lines.first.text.trim();
-      final bool isSinglePunct =
-          firstText.length == 1 && RegExp(r'^[:;\.\-\|\!,]$').hasMatch(firstText);
+      final bool isSinglePunct = firstText.length == 1 &&
+          RegExp(r'^[:;\.\-\|\!,]$').hasMatch(firstText);
       final bool isColonOffsetNoise = firstText.length == 1 &&
           valueColumnLeft != null &&
           lines.first.boundingBox.left <
@@ -203,8 +311,9 @@ extension TextLineExt on RecognizedText {
     double? height,
   }) {
     final double h = height ?? 20.0;
-    final double leftColThreshold =
-        valueColumnLeft != null ? valueColumnLeft - ((h * 0.8) > 15.0 ? (h * 0.8) : 15.0) : -1;
+    final double leftColThreshold = valueColumnLeft != null
+        ? valueColumnLeft - ((h * 0.8) > 15.0 ? (h * 0.8) : 15.0)
+        : -1;
     for (final block in blocks) {
       for (final other in block.lines) {
         if (identical(other, excludeLine)) continue;
@@ -234,14 +343,15 @@ extension TextLineExt on RecognizedText {
     double? valueColumnLeft,
     double? maxRight,
   }) {
-    final double height =
-        (line.boundingBox.bottom - line.boundingBox.top).abs().clamp(8.0, 200.0);
+    final double height = (line.boundingBox.bottom - line.boundingBox.top)
+        .abs()
+        .clamp(8.0, 200.0);
     final double minTop = line.boundingBox.bottom - height * 0.25;
     final double maxTop = line.boundingBox.bottom + height * 1.45;
     final double minLeft = valueColumnLeft != null
         ? valueColumnLeft - height * 1.5
         : line.boundingBox.left;
-    final double rowLabelTol = (height * 0.55).clamp(6.0, 22.0);
+    final double rowLabelTol = (height * 0.55).clamp(6.0, height * 0.85);
 
     final List<TextLine> candidates = [];
     for (final block in blocks) {
@@ -256,8 +366,7 @@ extension TextLineExt on RecognizedText {
         if (otherTrimmed.removeKtpLabelPrefix().length < otherTrimmed.length) {
           continue;
         }
-        final centerY =
-            (other.boundingBox.top + other.boundingBox.bottom) / 2;
+        final centerY = (other.boundingBox.top + other.boundingBox.bottom) / 2;
         if (_rowHasKtpLabel(
           centerY,
           rowLabelTol,
@@ -316,8 +425,9 @@ extension TextLineExt on RecognizedText {
 
     final inlineLines = findInlineLines(line, maxRight: maxRight);
     if (inlineLines.isNotEmpty) {
-      final double h =
-          (line.boundingBox.bottom - line.boundingBox.top).abs().clamp(8.0, 200.0);
+      final double h = (line.boundingBox.bottom - line.boundingBox.top)
+          .abs()
+          .clamp(8.0, 200.0);
       final joined = joinInlineLines(
         inlineLines,
         valueColumnLeft: valueColumnLeft,
@@ -523,6 +633,10 @@ extension StringExtension on String {
     'tempat/tanggal lahir',
     'tempat / tgl lahir',
     'tempat tgl lahir',
+    'tempatfgl lahir',
+    'tempatag lahir',
+    'tempatagl lahir',
+    'tempatagl lahi',
     'status perkawinan',
     'kewarganegaraan',
     'kewarga negaraan',
@@ -535,8 +649,12 @@ extension StringExtension on String {
     'gol. darah',
     'gol darah',
     'tempattgl lahir',
+    'tempat/tgllahir',
     'tempat tgl',
     'tempat/tgl',
+    'tempatfgl',
+    'tempatag',
+    'tempatagl',
     'tempattgl',
     'tempat lahir',
     'tgl lahir',
@@ -549,6 +667,7 @@ extension StringExtension on String {
     'keldesa',
     'kecamatan',
     'kecamalan',
+    'kecanatan',
     'pekerjaan',
     'pekeriaan',
     'berlaku',
@@ -580,6 +699,13 @@ extension StringExtension on String {
     String trimmed = trim();
     if (trimmed.isEmpty) return trimmed;
 
+    // Tangani label Tempat/Tgl Lahir yang menempel langsung dengan nilai kota (mis. "Tempatfgl LahirGUNUNGKIDL, ...")
+    final gluedTempat = TextLineExt._gluedTempatLahirRegex.firstMatch(trimmed);
+    if (gluedTempat != null) {
+      final remainder = trimmed.substring(gluedTempat.end).trim();
+      return remainder.replaceFirst(RegExp(r'^[:=\-\s\.]+'), '').trim();
+    }
+
     final lower = trimmed.toLowerCase();
 
     // Sort label berdasarkan panjang kata menurun agar frasa panjang dicocokkan terlebih dahulu
@@ -598,7 +724,11 @@ extension StringExtension on String {
             firstChar == '-' ||
             firstChar == ' ' ||
             firstChar == '\t' ||
-            firstChar == '.') {
+            firstChar == '.' ||
+            ((label == 'berlaku hingga' ||
+                    label == 'berlakuhingga' ||
+                    label == 'kecamatan') &&
+                RegExp(r'[A-Z0-9]').hasMatch(firstChar))) {
           // Bersihkan sisa delimiter di awal nilai
           String cleanedValue = remainder;
           while (cleanedValue.isNotEmpty &&
@@ -674,8 +804,8 @@ extension StringExtension on String {
     final int province = int.parse(substring(0, 2));
     final int rawDay = int.parse(substring(6, 8));
     final int month = int.parse(substring(8, 10));
-    final bool dayOk = (rawDay >= 1 && rawDay <= 31) ||
-        (rawDay >= 41 && rawDay <= 71);
+    final bool dayOk =
+        (rawDay >= 1 && rawDay <= 31) || (rawDay >= 41 && rawDay <= 71);
     if (province < 11 || !dayOk || month < 1 || month > 12) return false;
     if (substring(12) == '0000') return false;
     final int day = rawDay > 40 ? rawDay - 40 : rawDay;
@@ -776,9 +906,8 @@ extension StringExtension on String {
         .replaceAll('S', '5')
         .replaceAll('s', '5');
 
-    final sepMatch =
-        RegExp(r'\b(\d{1,3})\s*[\/\\\|\:\-\.\s]\s*(\d{1,3})\b')
-            .firstMatch(normalized);
+    final sepMatch = RegExp(r'\b(\d{1,3})\s*[\/\\\|\:\-\.\s]\s*(\d{1,3})\b')
+        .firstMatch(normalized);
     if (sepMatch != null) {
       return (rt: sepMatch.group(1)!, rw: sepMatch.group(2)!);
     }
@@ -810,9 +939,8 @@ extension StringExtension on String {
     }
 
     final int? rtNum = int.tryParse(seg.rt ?? '');
-    final String rt = (rtNum == null || rtNum == 0)
-        ? '001'
-        : seg.rt!.padLeft(3, '0');
+    final String rt =
+        (rtNum == null || rtNum == 0) ? '001' : seg.rt!.padLeft(3, '0');
 
     return {
       'rt': rt,

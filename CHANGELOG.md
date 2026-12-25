@@ -1,3 +1,38 @@
+## 1.3.2
+
+### Pub.dev Package Showcase, Metadata & Code Quality
+- Added `screenshots`, `topics`, and `documentation` metadata in `pubspec.yaml` with package logo (`screenshots/logo.png`), hero banner (`screenshots/banner.png`), and updated `README.md` presentation.
+- Resolved all remaining analyzer `info` notices (`withValues(alpha: ...)` and flow-control braces) and fixed `dart doc` reference warnings.
+
+## 1.3.1
+
+### Camera Quality Validation & Error Lifecycle Fix
+- Fixed false rejection in `KtpExtractor.validateKtpReadability` where clear, legible e-KTP captures (all mandatory fields, structural validity, `secondaryReadable >= 3`, `textConfidence >= 0.60`, `pipelineConfidence >= 1.0`, `addressMatchConfidence >= 0.80`, and `confidenceScore >= minConfidenceScore`) were rejected solely because `needsVerification` multi-pass caps lowered `fieldValidationConfidence` below `0.65`, while preserving strict `isDukcapilReady` / `fieldsNeedingVerification` checks and continuing to reject non-KTP, blurry, or glared captures.
+- Added `KtpQualityDiagnostics` (`kDebugMode` telemetry) logging per-frame `sharpness`, `glare`, `brightness`, `docConf`, `corners`, `textConf`, `fieldValConf`, `pipeConf`, `score`, `decision`, and exact `rejectionReason` without adding duplicate crop passes or altering global thresholds.
+- Improved SnackBar and async scan lifecycle in `KtpCameraScreen`, `SmartDocumentCameraScreen`, and `showCustomSnackBar` (`clearSnackBars()` + `_scanEpoch` guard) so stale error banners from earlier failed frames never linger across new captures.
+
+## 1.3.0
+
+### Crop-First OCR-Free Pipeline & Orientation Correction
+- Added OCR-free visual KTP card detection (`KtpVisualDetector`) and `KtpExtractor.detectAndCropKtp` to isolate, deskew, and perspective-rectify ID-1 cards (`1.5858:1`) with safe padding *before* running OCR.
+- Added full `0°`, `90°`, `180°`, and `270°` orientation normalization, visual upright-vs-inverted (`0°` vs `180°`) detection, and selective dual-orientation OCR fallback for ambiguous rotations.
+- Added `KtpExtractor.extractKtpWithPipeline` returning `KtpExtractionPipelineResult` with three independent statuses:
+  - `documentDetectionStatus` (`detected`, `alreadyCropped`, `fallbackOriginal`)
+  - `documentExtractionStatus` (`extracted`, `partial`, `failed`)
+  - `dataValidationStatus` (`readyForDukcapil`, `needsVerification`, `unreadableOrIncomplete`)
+- Preserved untouched original input via `KtpCropResult.effectiveImageForOcr` (`fallbackOriginal`) whenever card boundaries cannot be isolated confidently, preventing destructive crops from breaking OCR.
+- All camera, gallery, and file flows share the unified crop-first pipeline and run 100% locally on-device with no image uploads.
+
+### Accuracy, Readiness & Confidence Calibration
+- Separated `isStructurallyValid` from conservative `isDukcapilReady` so normalized/inferred NIKs, conflicting multi-pass values, or critical `fieldsNeedingVerification` blockers are never silently marked Dukcapil-ready.
+- Added granular confidence metrics on `KtpModel`: `pipelineConfidence`, `textConfidence`, `fieldValidationConfidence`, `addressMatchConfidence`, and `fieldConfidences`.
+- Hardened KTP field parsers for `BELUM KAWIN` OCR variants, early validated NIK fallback ordering, address vs `RT/RW` boundary separation, Roman numerals in addresses, `Tempat/Tgl Lahir` prefix cleanup, `SEUMUR HIDUP` vs signature date disambiguation, resolution-independent/skew-tolerant `findInlineLines`, and strict non-value exclusion guards (`PROVINSI`, NIK, labels) on `name`, `placeBirth`, `address`, and `subDistrict`.
+
+### Performance, Example Inspector & Packaging
+- Optimized high-resolution card rectification (`Interpolation.linear` in `copyRectify` and reused downscaled buffers in `KtpVisualDetector`) while keeping full rectified output resolution.
+- Added `KtpProcessingInspectorScreen` in the example app for local visual inspection of intermediate crop/orientation stages.
+- Aligned minimum iOS deployment target to **15.5** across `smart_id_extractor.podspec`, Swift Package Manager (`Package.swift`), and documentation, updated podspec metadata, and cleaned unused test assets/experiments via `.pubignore`.
+
 ## 1.2.2
 
 ### Static Analysis & iOS Swift Package Manager

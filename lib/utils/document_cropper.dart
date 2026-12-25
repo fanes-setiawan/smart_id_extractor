@@ -27,7 +27,8 @@ class DocumentCropper {
           await recognizer.processImage(inputImage);
       await recognizer.close();
 
-      return await cropDocumentWithRecognizedText(imageFile, type, recognizedText);
+      return await cropDocumentWithRecognizedText(
+          imageFile, type, recognizedText);
     } catch (_) {
       return null;
     }
@@ -72,13 +73,14 @@ class DocumentCropper {
       if (decoded == null) return null;
       decoded = img.bakeOrientation(decoded);
 
-      if (type == SmartDocumentType.sim) {
-        final refined = _refineSimPerspectiveQuad(
+      if (type == SmartDocumentType.sim || type == SmartDocumentType.ktp) {
+        final refined = refineIdCardPerspectiveQuad(
           image: decoded,
           recognizedText: recognizedText,
           estRectUv: bounds,
           cosT: cosT,
           sinT: sinT,
+          type: type,
         );
         if (refined != null) {
           tl = refined.topLeft;
@@ -88,11 +90,14 @@ class DocumentCropper {
         }
       }
 
+      final double rawQuadW = ((tr - tl).distance + (br - bl).distance) / 2.0;
       final int resolvedTargetWidth = type == SmartDocumentType.suratSehat
           ? 1200
           : (type == SmartDocumentType.kartuKeluarga
               ? max(decoded.width, decoded.height).clamp(1600, 2400)
-              : 1600);
+              : (type == SmartDocumentType.ktp
+                  ? max(rawQuadW.round(), 1400).clamp(1400, 2400)
+                  : 1600));
 
       return await _cropDeskewAndEnhanceImage(
         sourcePath: imageFile.path,
@@ -103,7 +108,11 @@ class DocumentCropper {
         bl: bl,
         br: br,
         targetWidth: resolvedTargetWidth,
-        forceAspectRatio: type == SmartDocumentType.sim ? 1.5858 : null,
+        forceAspectRatio:
+            (type == SmartDocumentType.sim || type == SmartDocumentType.ktp)
+                ? 1.5858
+                : null,
+        contrastAmount: type == SmartDocumentType.ktp ? null : 108,
       );
     } catch (_) {
       return null;
@@ -131,7 +140,9 @@ class DocumentCropper {
 
         allAngles.add(a);
         final upper = line.text.toUpperCase();
-        if (type == SmartDocumentType.sim && _isSimKeywordLine(upper) && !_isSimExternalNoise(upper)) {
+        if (type == SmartDocumentType.sim &&
+            _isSimKeywordLine(upper) &&
+            !_isSimExternalNoise(upper)) {
           relevantAngles.add(a);
         }
       }
@@ -195,9 +206,13 @@ class DocumentCropper {
     ];
     if (kws.any((kw) => upper.contains(kw))) return true;
     if (RegExp(r'^[1-6][\.\s]').hasMatch(upper.trim())) return true;
-    if (RegExp(r'\b\d{4}[-\s]?\d{4}[-\s]?\d{4,6}\b').hasMatch(upper)) return true;
+    if (RegExp(r'\b\d{4}[-\s]?\d{4}[-\s]?\d{4,6}\b').hasMatch(upper)) {
+      return true;
+    }
     if (RegExp(r'\b\d{12,16}\b').hasMatch(upper)) return true;
-    if (RegExp(r'\b\d{2}[-\/\.]\d{2}[-\/\.]\d{4}\b').hasMatch(upper)) return true;
+    if (RegExp(r'\b\d{2}[-\/\.]\d{2}[-\/\.]\d{4}\b').hasMatch(upper)) {
+      return true;
+    }
     return RegExp(
       r'^(?:SIM\s+)?(?:A(?:\s+UMUM)?|B\s*(?:II|I|2|1)?(?:\s+UMUM)?|C\s*(?:II|I|2|1)?|D\s*(?:I|1)?)$',
     ).hasMatch(upper.trim());
@@ -322,14 +337,21 @@ class DocumentCropper {
     return Rect.fromLTRB(docULeft, docUTop, docURight, docUBottom);
   }
 
-  static List<({TextLine line, double minU, double maxU, double minV, double maxV})>
+  static List<
+          ({TextLine line, double minU, double maxU, double minV, double maxV})>
       _projectLines(
     RecognizedText recognizedText, {
     required double cosT,
     required double sinT,
   }) {
-    final List<({TextLine line, double minU, double maxU, double minV, double maxV})>
-        projected = [];
+    final List<
+        ({
+          TextLine line,
+          double minU,
+          double maxU,
+          double minV,
+          double maxV
+        })> projected = [];
 
     for (final block in recognizedText.blocks) {
       for (final line in block.lines) {
@@ -404,8 +426,9 @@ class DocumentCropper {
     double kMaxV = -double.infinity;
     int anchorCount = 0;
 
-    final double minAllowedV =
-        headerTopV != null ? headerTopV - (headerHeight * 1.5) : -double.infinity;
+    final double minAllowedV = headerTopV != null
+        ? headerTopV - (headerHeight * 1.5)
+        : -double.infinity;
 
     for (final item in sortedByV) {
       if (item.minV < minAllowedV) continue;
@@ -438,7 +461,8 @@ class DocumentCropper {
     final double hSlackLeft = anchorW * 0.16;
     final double hSlackRight = anchorW * 0.12;
     final double vTopBound =
-        (headerTopV != null ? min(headerTopV, kMinV) : kMinV) - headerHeight * 1.2;
+        (headerTopV != null ? min(headerTopV, kMinV) : kMinV) -
+            headerHeight * 1.2;
     final double vBottomBound = kMaxV + headerHeight * 1.6;
 
     double textMinU = kMinU;
@@ -474,22 +498,27 @@ class DocumentCropper {
     }
 
     final double docURight = textMaxU + estCardW * 0.055;
-    final double docULeft = min(textMinU - estCardW * 0.055, docURight - estCardW);
+    final double docULeft =
+        min(textMinU - estCardW * 0.055, docURight - estCardW);
     final double docUTop = textMinV - estCardH * 0.11;
-    final double docUBottom = max(textMaxV + estCardH * 0.095, docUTop + estCardH);
+    final double docUBottom =
+        max(textMaxV + estCardH * 0.095, docUTop + estCardH);
 
     return Rect.fromLTRB(docULeft, docUTop, docURight, docUBottom);
   }
 
-  /// Refines the estimated UV rectangle into a true 4-corner perspective
-  /// quadrilateral `(tl, tr, br, bl)` by tracing actual card boundaries in pixel
-  /// space — handles rotated, tilted, and non-rectangular trapezoid SIM cards.
-  static CardCorners? _refineSimPerspectiveQuad({
+  /// Refines an estimated rotated-frame UV rectangle [estRectUv] into a true
+  /// 4-corner perspective quadrilateral `(tl, tr, br, bl)` by tracing card
+  /// boundaries using luminance, color, and contrast gradients, validating that
+  /// all card text stays inside the quad.
+  static CardCorners? refineIdCardPerspectiveQuad({
     required img.Image image,
     required RecognizedText recognizedText,
     required Rect estRectUv,
     required double cosT,
     required double sinT,
+    SmartDocumentType type = SmartDocumentType.ktp,
+    List<Offset>? requiredPoints,
   }) {
     final int imgW = image.width;
     final int imgH = image.height;
@@ -497,10 +526,10 @@ class DocumentCropper {
     final double cardH = estRectUv.height;
     if (cardW < 80 || cardH < 50) return null;
 
-    // Sample interior card luminance & check for neutral/cool white-blue plastic
+    // Sample interior card luminance (using upper-median to avoid dark printed ink)
     final List<double> interiorLumas = [];
-    for (double fv = 0.42; fv <= 0.72; fv += 0.08) {
-      for (double fu = 0.40; fu <= 0.75; fu += 0.08) {
+    for (double fv = 0.28; fv <= 0.78; fv += 0.08) {
+      for (double fu = 0.25; fu <= 0.78; fu += 0.08) {
         final double u = estRectUv.left + fu * cardW;
         final double v = estRectUv.top + fv * cardH;
         final int px = (u * cosT - v * sinT).round();
@@ -508,36 +537,54 @@ class DocumentCropper {
         if (px >= 0 && px < imgW && py >= 0 && py < imgH) {
           final p = image.getPixel(px, py);
           final double luma = 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
-          if (luma >= 110 && (p.r - p.b).abs() <= 45) {
-            interiorLumas.add(luma);
+          if (type == SmartDocumentType.sim) {
+            if (luma >= 110 && (p.r - p.b).abs() <= 45) {
+              interiorLumas.add(luma);
+            }
+          } else {
+            // KTP plastic background spans cyan-blue to warm pale indoor tones
+            if (luma >= 75 && (p.r - p.b) <= 45) {
+              interiorLumas.add(luma);
+            }
           }
         }
       }
     }
     if (interiorLumas.isEmpty) return null;
     interiorLumas.sort();
-    final double cardBaseLuma = interiorLumas[interiorLumas.length ~/ 2];
+    final int lumaIdx = type == SmartDocumentType.ktp
+        ? ((interiorLumas.length * 0.65)
+            .floor()
+            .clamp(0, interiorLumas.length - 1))
+        : (interiorLumas.length ~/ 2);
+    final double cardBaseLuma = interiorLumas[lumaIdx];
 
-    bool isSimCardPixel(img.Pixel p, {bool allowRedHeader = true}) {
+    bool isCardBodyPixel(img.Pixel p, {bool allowRedHeader = true}) {
       final int r = p.r.toInt();
       final int g = p.g.toInt();
       final int b = p.b.toInt();
       final double luma = 0.299 * r + 0.587 * g + 0.114 * b;
 
-      // Vivid crimson Polri SIM header (excludes warm skin/fingers where G/B stay closer to R)
-      final bool isRedHeader = allowRedHeader &&
-          r >= 120 &&
-          (r - g) >= 45 &&
-          (r - b) >= 45 &&
-          r > g * 1.45 &&
-          r > b * 1.45;
-      // Blue header / accent strip
-      final bool isBlueHeader = b >= 110 && (b - r) >= 22 && (b - g) >= 10;
-      // White / cool silver-blue card plastic body (excludes warm fingers / wood desk)
-      final bool isCoolPlastic =
-          luma >= max(105.0, cardBaseLuma * 0.68) && (r - b) <= 22;
+      if (type == SmartDocumentType.sim) {
+        final bool isRedHeader = allowRedHeader &&
+            r >= 120 &&
+            (r - g) >= 45 &&
+            (r - b) >= 45 &&
+            r > g * 1.45 &&
+            r > b * 1.45;
+        final bool isBlueHeader = b >= 110 && (b - r) >= 22 && (b - g) >= 10;
+        final bool isCoolPlastic =
+            luma >= max(105.0, cardBaseLuma * 0.68) && (r - b) <= 22;
+        return isRedHeader || isBlueHeader || isCoolPlastic;
+      }
 
-      return isRedHeader || isBlueHeader || isCoolPlastic;
+      // KTP: support cyan-blue plastic, bright white glare, AND warm-lit pale plastic
+      final bool isCyanTint = (b - r) >= 6 && luma >= 65;
+      final bool isRedPhoto = (r >= 120) && (r - g >= 25) && (r - b >= 25);
+      final bool isWarmOrPalePlastic = luma >= max(85.0, cardBaseLuma * 0.65) &&
+          (luma - cardBaseLuma).abs() <= 60.0 &&
+          (r - b) <= 38;
+      return isCyanTint || isRedPhoto || isWarmOrPalePlastic;
     }
 
     double colorDelta(img.Pixel a, img.Pixel b) {
@@ -549,22 +596,26 @@ class DocumentCropper {
     Offset uvToXy(double u, double v) =>
         Offset(u * cosT - v * sinT, u * sinT + v * cosT);
 
-    // Collect SIM text points in XY so fitted quad is validated to contain all card text
-    final List<Offset> mustContainPoints = [];
-    for (final block in recognizedText.blocks) {
-      for (final line in block.lines) {
-        final upper = line.text.toUpperCase();
-        if (_isSimExternalNoise(upper)) continue;
-        final double lcU = line.boundingBox.center.dx * cosT +
-            line.boundingBox.center.dy * sinT;
-        final double lcV = -line.boundingBox.center.dx * sinT +
-            line.boundingBox.center.dy * cosT;
-        if (lcU >= estRectUv.left &&
-            lcU <= estRectUv.right &&
-            lcV >= estRectUv.top &&
-            lcV <= estRectUv.bottom) {
-          mustContainPoints.add(line.boundingBox.topLeft);
-          mustContainPoints.add(line.boundingBox.bottomRight);
+    final List<Offset> mustContainPoints =
+        requiredPoints != null ? List<Offset>.from(requiredPoints) : <Offset>[];
+    if (requiredPoints == null) {
+      for (final block in recognizedText.blocks) {
+        for (final line in block.lines) {
+          final upper = line.text.toUpperCase();
+          if (type == SmartDocumentType.sim && _isSimExternalNoise(upper)) {
+            continue;
+          }
+          final double lcU = line.boundingBox.center.dx * cosT +
+              line.boundingBox.center.dy * sinT;
+          final double lcV = -line.boundingBox.center.dx * sinT +
+              line.boundingBox.center.dy * cosT;
+          if (lcU >= estRectUv.left &&
+              lcU <= estRectUv.right &&
+              lcV >= estRectUv.top &&
+              lcV <= estRectUv.bottom) {
+            mustContainPoints.add(line.boundingBox.topLeft);
+            mustContainPoints.add(line.boundingBox.bottomRight);
+          }
         }
       }
     }
@@ -574,8 +625,10 @@ class DocumentCropper {
     final double uy = sinT;
     final double vx = -sinT;
     final double vy = cosT;
-    final double cx = (estRectUv.center.dx) * cosT - (estRectUv.center.dy) * sinT;
-    final double cy = (estRectUv.center.dx) * sinT + (estRectUv.center.dy) * cosT;
+    final double cx =
+        (estRectUv.center.dx) * cosT - (estRectUv.center.dy) * sinT;
+    final double cy =
+        (estRectUv.center.dx) * sinT + (estRectUv.center.dy) * cosT;
 
     List<Offset> scanEdge({
       required bool horizontalEdge,
@@ -598,7 +651,6 @@ class DocumentCropper {
             ? cy + along * uy + sign * (cardH / 2.0) * vy
             : cy + sign * (cardW / 2.0) * uy + along * vy;
 
-        // Direction pointing INWARD toward card center
         final double inX = horizontalEdge ? -sign * vx : -sign * ux;
         final double inY = horizontalEdge ? -sign * vy : -sign * uy;
 
@@ -639,15 +691,18 @@ class DocumentCropper {
           final p1 = image.getPixel(nx1, ny1);
           final p2 = image.getPixel(nx2, ny2);
 
-          final bool allowRed = horizontalEdge && sign < 0;
-          final bool insideNow = isSimCardPixel(pCur, allowRedHeader: allowRed) &&
-              isSimCardPixel(p1, allowRedHeader: allowRed) &&
-              isSimCardPixel(p2, allowRedHeader: allowRed);
+          final bool allowRed = type == SmartDocumentType.sim
+              ? (horizontalEdge && sign < 0)
+              : false;
+          final bool insideNow =
+              isCardBodyPixel(pCur, allowRedHeader: allowRed) &&
+                  isCardBodyPixel(p1, allowRedHeader: allowRed) &&
+                  isCardBodyPixel(p2, allowRedHeader: allowRed);
           if (!insideNow) continue;
 
           final bool outsideBefore =
-              !isSimCardPixel(pPrev, allowRedHeader: allowRed);
-          final bool sharpBoundary = colorDelta(pCur, pPrev) >= 45.0;
+              !isCardBodyPixel(pPrev, allowRedHeader: allowRed);
+          final bool sharpBoundary = colorDelta(pCur, pPrev) >= 42.0;
 
           if (outsideBefore || sharpBoundary) {
             pts.add(Offset(rx.toDouble(), ry.toDouble()));
@@ -711,7 +766,6 @@ class DocumentCropper {
       }
     }
 
-    // Validate edge dimensions and aspect ratio (handles perspective trapezoid cleanly)
     final double topW = (tr - tl).distance;
     final double botW = (br - bl).distance;
     final double leftH = (bl - tl).distance;
@@ -735,7 +789,6 @@ class DocumentCropper {
       return null;
     }
 
-    // Validate corner interior angles (50..130 deg allows tilted trapezoids, blocks collapses)
     double cornerAngleDeg(Offset a, Offset vertex, Offset b) {
       final v1 = a - vertex;
       final v2 = b - vertex;
@@ -754,7 +807,6 @@ class DocumentCropper {
       if (ang < 50.0 || ang > 130.0) return null;
     }
 
-    // Ensure all SIM text points remain safely inside the fitted quad
     bool pointInsideQuad(Offset p) {
       double cross(Offset a, Offset b, Offset pt) =>
           (b.dx - a.dx) * (pt.dy - a.dy) - (b.dy - a.dy) * (pt.dx - a.dx);
@@ -773,7 +825,6 @@ class DocumentCropper {
       }
     }
 
-    // Ensure TL/TR/BR/BL match UV fallback orientation cleanly
     final fallbackTl = uvToXy(estRectUv.left, estRectUv.top);
     if ((tl - fallbackTl).distance > cardW * 0.45) {
       return null;
@@ -867,8 +918,9 @@ class DocumentCropper {
     double kMaxV = -double.infinity;
     int anchorCount = 0;
 
-    final double minAllowedV =
-        headerTopV != null ? headerTopV - (headerHeight * 1.4) : -double.infinity;
+    final double minAllowedV = headerTopV != null
+        ? headerTopV - (headerHeight * 1.4)
+        : -double.infinity;
 
     for (final item in sortedByV) {
       if (item.minV < minAllowedV) continue;
@@ -902,7 +954,8 @@ class DocumentCropper {
     final double anchorW = kMaxU - kMinU;
     final double hSlack = anchorW * 0.08;
     final double vTopBound =
-        (headerTopV != null ? min(headerTopV, kMinV) : kMinV) - headerHeight * 1.2;
+        (headerTopV != null ? min(headerTopV, kMinV) : kMinV) -
+            headerHeight * 1.2;
     final double vBottomBound = kMaxV + headerHeight * 1.5;
 
     double finalMinU = kMinU;
@@ -926,6 +979,37 @@ class DocumentCropper {
     return Rect.fromLTRB(finalMinU, finalMinV, finalMaxU, finalMaxV);
   }
 
+  /// Rectifies an already-decoded upright [image] using 4 corner points `(tl, tr, bl, br)`
+  /// without unnecessary downscaling, keeping small identity text sharp.
+  static Future<File?> rectifyCardQuad({
+    required img.Image image,
+    required String parentDir,
+    required CardCorners corners,
+    int? targetWidth,
+    double forceAspectRatio = 1.5858,
+    num? contrastAmount,
+    String filePrefix = 'ktp_crop',
+  }) async {
+    final double rawDocW = ((corners.topRight - corners.topLeft).distance +
+            (corners.bottomRight - corners.bottomLeft).distance) /
+        2.0;
+    final int resolvedW =
+        targetWidth ?? max(rawDocW.round(), 1400).clamp(1400, 2400);
+    return _cropDeskewAndEnhanceImage(
+      sourcePath: '',
+      parentDir: parentDir,
+      image: image,
+      tl: corners.topLeft,
+      tr: corners.topRight,
+      bl: corners.bottomLeft,
+      br: corners.bottomRight,
+      targetWidth: resolvedW,
+      forceAspectRatio: forceAspectRatio,
+      contrastAmount: contrastAmount,
+      filePrefix: filePrefix,
+    );
+  }
+
   static Future<File?> _cropDeskewAndEnhanceImage({
     required String sourcePath,
     required String parentDir,
@@ -936,6 +1020,8 @@ class DocumentCropper {
     required Offset br,
     required int targetWidth,
     double? forceAspectRatio,
+    num? contrastAmount = 108,
+    String filePrefix = 'doc_enhanced',
   }) async {
     final int imgW = image.width;
     final int imgH = image.height;
@@ -958,19 +1044,21 @@ class DocumentCropper {
       bottomLeft: img.Point(cx(bl.dx), cy(bl.dy)),
       bottomRight: img.Point(cx(br.dx), cy(br.dy)),
       toImage: img.Image(width: outW, height: outH),
-      interpolation: img.Interpolation.cubic,
+      interpolation: img.Interpolation.linear,
     );
 
     img.Image enhanced = rectified;
-    try {
-      enhanced = img.contrast(enhanced, contrast: 108);
-    } catch (_) {
-      enhanced = rectified;
+    if (contrastAmount != null) {
+      try {
+        enhanced = img.contrast(enhanced, contrast: contrastAmount);
+      } catch (_) {
+        enhanced = rectified;
+      }
     }
 
     final List<int> encoded = img.encodeJpg(enhanced, quality: 96);
     final String outputPath =
-        '$parentDir/doc_enhanced_${DateTime.now().millisecondsSinceEpoch}.jpg';
+        '$parentDir/${filePrefix}_${DateTime.now().millisecondsSinceEpoch}.jpg';
     final File resultFile = File(outputPath);
     await resultFile.writeAsBytes(encoded);
     return resultFile;
@@ -1056,59 +1144,85 @@ class DocumentCropper {
   /// Extracts zoomed-in horizontal & text-column bands from a landscape ID-1 KTP
   /// card image so small fields (Nama, TTL, Alamat, RT/RW, Kel/Desa, Kecamatan,
   /// Pekerjaan, etc.) become crisp high-resolution text without right-side glare.
-  static Future<List<File>> createZoomedKtpBands(File imageFile) async {
+  /// Creates zoomed, contrast-boosted crops of key KTP text bands (`text_col`,
+  /// `upper`, `lower`, `gray_enh`). When [onlyTags] is provided, generates only
+  /// those requested bands to avoid unnecessary image encoding and OCR overhead.
+  static Future<List<File>> createZoomedKtpBands(
+    File imageFile, {
+    List<String>? onlyTags,
+  }) async {
+    const allBands = [
+      // Band 1: Full left text column (removes right photo/hologram glare)
+      (
+        x: 0.00,
+        y: 0.00,
+        bw: 0.76,
+        bh: 1.00,
+        targetW: 1800,
+        grayscaleContrast: false,
+        contrast: 118,
+        tag: 'text_col',
+      ),
+      // Band 2: Upper header, NIK, Nama, Tempat/Tgl Lahir, Jenis Kelamin
+      (
+        x: 0.00,
+        y: 0.00,
+        bw: 0.76,
+        bh: 0.56,
+        targetW: 1800,
+        grayscaleContrast: false,
+        contrast: 122,
+        tag: 'upper',
+      ),
+      // Band 3: Alamat, RT/RW, Kel/Desa, Kecamatan, Agama, Status, Pekerjaan, WNI
+      (
+        x: 0.00,
+        y: 0.36,
+        bw: 0.76,
+        bh: 0.64,
+        targetW: 1800,
+        grayscaleContrast: false,
+        contrast: 124,
+        tag: 'lower',
+      ),
+      // Band 4: High-contrast grayscale rescue for faded or low-light e-KTP ink
+      (
+        x: 0.00,
+        y: 0.00,
+        bw: 0.76,
+        bh: 1.00,
+        targetW: 1900,
+        grayscaleContrast: true,
+        contrast: 132,
+        tag: 'gray_enh',
+      ),
+    ];
+
+    final selectedBands = (onlyTags == null || onlyTags.isEmpty)
+        ? allBands
+        : onlyTags
+            .map((t) => allBands.where((b) => b.tag == t).firstOrNull)
+            .whereType<
+                ({
+                  double x,
+                  double y,
+                  double bw,
+                  double bh,
+                  int targetW,
+                  bool grayscaleContrast,
+                  num contrast,
+                  String tag,
+                })>()
+            .toList();
+    if (selectedBands.isEmpty) return const [];
+
     return _generateZoomedBands(
       imageFile,
       prefix: 'ktp_band',
       minWidth: 200,
       minHeight: 120,
       requireLandscapeCard: true,
-      bands: const [
-        // Band 1: Full left text column (removes right photo/hologram glare)
-        (
-          x: 0.00,
-          y: 0.00,
-          bw: 0.76,
-          bh: 1.00,
-          targetW: 1800,
-          grayscaleContrast: false,
-          contrast: 118,
-          tag: 'text_col',
-        ),
-        // Band 2: Upper header, NIK, Nama, Tempat/Tgl Lahir, Jenis Kelamin
-        (
-          x: 0.00,
-          y: 0.00,
-          bw: 0.76,
-          bh: 0.56,
-          targetW: 1800,
-          grayscaleContrast: false,
-          contrast: 122,
-          tag: 'upper',
-        ),
-        // Band 3: Alamat, RT/RW, Kel/Desa, Kecamatan, Agama, Status, Pekerjaan, WNI
-        (
-          x: 0.00,
-          y: 0.36,
-          bw: 0.76,
-          bh: 0.64,
-          targetW: 1800,
-          grayscaleContrast: false,
-          contrast: 124,
-          tag: 'lower',
-        ),
-        // Band 4: High-contrast grayscale rescue for faded or low-light e-KTP ink
-        (
-          x: 0.00,
-          y: 0.00,
-          bw: 0.76,
-          bh: 1.00,
-          targetW: 1900,
-          grayscaleContrast: true,
-          contrast: 132,
-          tag: 'gray_enh',
-        ),
-      ],
+      bands: selectedBands,
     );
   }
 
@@ -1119,17 +1233,17 @@ class DocumentCropper {
     required int minHeight,
     bool requireLandscapeCard = false,
     required List<
-        ({
-          double x,
-          double y,
-          double bw,
-          double bh,
-          int targetW,
-          bool grayscaleContrast,
-          num contrast,
-          String tag,
-        })>
-    bands,
+            ({
+              double x,
+              double y,
+              double bw,
+              double bh,
+              int targetW,
+              bool grayscaleContrast,
+              num contrast,
+              String tag,
+            })>
+        bands,
   }) async {
     final List<File> outFiles = [];
     try {

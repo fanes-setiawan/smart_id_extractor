@@ -183,7 +183,8 @@ void main() {
       final inputFile = File('${tmpDir.path}/sim_trapezoid.jpg');
       await inputFile.writeAsBytes(img.encodeJpg(canvas, quality: 95));
 
-      final recognized = _buildSimRecognized(tl, tr, br, bl, includeCarmudiNoise: true);
+      final recognized =
+          _buildSimRecognized(tl, tr, br, bl, includeCarmudiNoise: true);
 
       final croppedFile = await DocumentCropper.cropDocumentWithRecognizedText(
         inputFile,
@@ -199,19 +200,23 @@ void main() {
       expect(outImg.width / outImg.height, closeTo(1.5858, 0.03));
 
       // Top center pixel inside rectified card MUST be crimson red header, NOT warm skin background
-      final topPixel = outImg.getPixel(outImg.width ~/ 2, (outImg.height * 0.10).round());
+      final topPixel =
+          outImg.getPixel(outImg.width ~/ 2, (outImg.height * 0.10).round());
       expect(topPixel.r, greaterThan(150));
       expect(topPixel.r - topPixel.b, greaterThan(90));
 
       // Bottom-left and bottom-right interior corners MUST be cool silver-white card plastic,
       // proving tilted non-orthogonal corners were tightly unwarped without desk/Carmudi background!
-      final botLeft = outImg.getPixel((outImg.width * 0.06).round(), (outImg.height * 0.90).round());
-      final botRight = outImg.getPixel((outImg.width * 0.94).round(), (outImg.height * 0.90).round());
+      final botLeft = outImg.getPixel(
+          (outImg.width * 0.06).round(), (outImg.height * 0.90).round());
+      final botRight = outImg.getPixel(
+          (outImg.width * 0.94).round(), (outImg.height * 0.90).round());
       expect(botLeft.b, greaterThan(180));
       expect(botRight.b, greaterThan(180));
     });
 
-    test('Handles strongly tilted (-14 deg) classic SIM rotation cleanly', () async {
+    test('Handles strongly tilted (-14 deg) classic SIM rotation cleanly',
+        () async {
       final tmpDir = Directory.systemTemp.createTempSync('sim_rotated_');
       addTearDown(() => tmpDir.deleteSync(recursive: true));
 
@@ -241,7 +246,8 @@ void main() {
       final inputFile = File('${tmpDir.path}/sim_rot_neg14.jpg');
       await inputFile.writeAsBytes(img.encodeJpg(canvas, quality: 95));
 
-      final recognized = _buildSimRecognized(tl, tr, br, bl, includeCarmudiNoise: true);
+      final recognized =
+          _buildSimRecognized(tl, tr, br, bl, includeCarmudiNoise: true);
       final croppedFile = await DocumentCropper.cropDocumentWithRecognizedText(
         inputFile,
         SmartDocumentType.sim,
@@ -252,13 +258,17 @@ void main() {
       final outImg = img.decodeImage(await croppedFile!.readAsBytes())!;
       expect(outImg.width / outImg.height, closeTo(1.5858, 0.03));
 
-      final topHeader = outImg.getPixel(outImg.width ~/ 2, (outImg.height * 0.12).round());
-      final body = outImg.getPixel((outImg.width * 0.12).round(), (outImg.height * 0.65).round());
+      final topHeader =
+          outImg.getPixel(outImg.width ~/ 2, (outImg.height * 0.12).round());
+      final body = outImg.getPixel(
+          (outImg.width * 0.12).round(), (outImg.height * 0.65).round());
       expect(topHeader.r - topHeader.b, greaterThan(90));
       expect(body.b, greaterThan(180));
     });
 
-    test('Handles reverse-trapezoid blue/silver Smart SIM with +12 deg tilt on grey screen', () async {
+    test(
+        'Handles reverse-trapezoid blue/silver Smart SIM with +12 deg tilt on grey screen',
+        () async {
       final tmpDir = Directory.systemTemp.createTempSync('sim_smart_trap_');
       addTearDown(() => tmpDir.deleteSync(recursive: true));
 
@@ -281,7 +291,8 @@ void main() {
       final inputFile = File('${tmpDir.path}/sim_smart_trap.jpg');
       await inputFile.writeAsBytes(img.encodeJpg(canvas, quality: 95));
 
-      final recognized = _buildSimRecognized(tl, tr, br, bl, includeCarmudiNoise: true);
+      final recognized =
+          _buildSimRecognized(tl, tr, br, bl, includeCarmudiNoise: true);
       final croppedFile = await DocumentCropper.cropDocumentWithRecognizedText(
         inputFile,
         SmartDocumentType.sim,
@@ -293,9 +304,12 @@ void main() {
       expect(outImg.width, 1600);
       expect(outImg.width / outImg.height, closeTo(1.5858, 0.03));
 
-      final topHeader = outImg.getPixel(outImg.width ~/ 2, (outImg.height * 0.12).round());
-      final botLeft = outImg.getPixel((outImg.width * 0.06).round(), (outImg.height * 0.90).round());
-      final botRight = outImg.getPixel((outImg.width * 0.94).round(), (outImg.height * 0.90).round());
+      final topHeader =
+          outImg.getPixel(outImg.width ~/ 2, (outImg.height * 0.12).round());
+      final botLeft = outImg.getPixel(
+          (outImg.width * 0.06).round(), (outImg.height * 0.90).round());
+      final botRight = outImg.getPixel(
+          (outImg.width * 0.94).round(), (outImg.height * 0.90).round());
 
       expect(topHeader.b - topHeader.r, greaterThan(80));
       expect(botLeft.b, greaterThan(200));

@@ -225,7 +225,8 @@ class KtpDocumentCropPrototype {
         rssAfterKb: mem['vmRssKb'],
         vmHwmPeakKb: mem['vmHwmKb'],
         usedFallback: true,
-        note: 'Image flagged as blurry (VoL=${blur.laplacianVariance.toStringAsFixed(1)}).',
+        note:
+            'Image flagged as blurry (VoL=${blur.laplacianVariance.toStringAsFixed(1)}).',
       );
     }
 
@@ -279,9 +280,8 @@ class KtpDocumentCropPrototype {
       outputFile: fallback,
       methodUsed: 'fallback_cropImageForKtp',
       inputResolution: inputRes,
-      outputResolution: decodedFb == null
-          ? null
-          : '${decodedFb.width}x${decodedFb.height}',
+      outputResolution:
+          decodedFb == null ? null : '${decodedFb.width}x${decodedFb.height}',
       cropRect: null,
       elapsedMs: sw.elapsedMilliseconds,
       rssAfterKb: mem['vmRssKb'],

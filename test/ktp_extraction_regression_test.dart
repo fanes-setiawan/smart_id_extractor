@@ -203,7 +203,8 @@ void main() {
       expect(merged.city, 'KABUPATEN GUNUNGKIDUL');
       expect(merged.isDukcapilReady, isTrue);
       expect(
-        merged.validationNotes.contains('Peringatan: RT/RW tidak terbaca lengkap'),
+        merged.validationNotes
+            .contains('Peringatan: RT/RW tidak terbaca lengkap'),
         isFalse,
       );
     });
@@ -234,7 +235,9 @@ void main() {
       expect(mSulsel.city, 'KOTA MAKASSAR');
     });
 
-    test('Heals noisy province/city OCR typos and blocks spaced birth date from RT/RW', () {
+    test(
+        'Heals noisy province/city OCR typos and blocks spaced birth date from RT/RW',
+        () {
       final recognized = _buildRecognized([
         _line('DAERAHISTIMEWA YOGYAKARIA', left: 180, top: 20),
         _line('KABUPATEN GUNUNGKIDUE', left: 260, top: 50),
@@ -242,7 +245,8 @@ void main() {
         _line('3403071401030001', left: 240, top: 90),
         _line('Nama', left: 40, top: 125, width: 80),
         _line('FANES SETIAWAN', left: 240, top: 125),
-        _line('Tempat/Tgl Lahir : GUNUNGKIDUL, 14 011 2003', left: 40, top: 155, width: 420),
+        _line('Tempat/Tgl Lahir : GUNUNGKIDUL, 14 011 2003',
+            left: 40, top: 155, width: 420),
         _line('Jenis kelamin : LAKI-LAKI', left: 40, top: 185, width: 260),
       ]);
 
@@ -255,7 +259,9 @@ void main() {
       expect(model.rw, isNull);
     });
 
-    test('pickBestAndMerge prefers high-confidence NIK-ready candidate over broken crop', () {
+    test(
+        'pickBestAndMerge prefers high-confidence NIK-ready candidate over broken crop',
+        () {
       const brokenCrop = KtpModel(
         nik: null,
         name: 'EANES SETIAWANE',
@@ -295,7 +301,9 @@ void main() {
       expect(result.isDukcapilReady, isFalse);
     });
 
-    test('Heals QL LAHIRP prefix and recovers clipped District initial from Sub-District', () {
+    test(
+        'Heals QL LAHIRP prefix and recovers clipped District initial from Sub-District',
+        () {
       final recognized = _buildRecognized([
         _line('PROVINSI DAERAH ISTIMEWA YOGYAKARTA', left: 180, top: 20),
         _line('KABUPATEN GUNUNGKIDUL', left: 260, top: 50),
@@ -324,7 +332,9 @@ void main() {
       expect(model.subDistrict, 'TEPUS');
     });
 
-    test('validateKtpReadability strictly rejects blurry/incomplete KTP with clear messages', () {
+    test(
+        'validateKtpReadability strictly rejects blurry/incomplete KTP with clear messages',
+        () {
       const nonKtp = KtpModel(rawText: 'Halo dunia');
       final resNonKtp = KtpExtractor.validateKtpReadability(nonKtp);
       expect(resNonKtp.isValid, isFalse);
@@ -358,7 +368,8 @@ void main() {
         validUntil: 'SEUMUR HIDUP',
         confidenceScore: 0.90,
         isDukcapilReady: true,
-        rawText: 'PROVINSI DAERAH ISTIMEWA YOGYAKARTA\nNIK 3403071401030001\nNama FANES SETIAWAN',
+        rawText:
+            'PROVINSI DAERAH ISTIMEWA YOGYAKARTA\nNIK 3403071401030001\nNama FANES SETIAWAN',
       );
       final resPartial = KtpExtractor.validateKtpReadability(partialMissing);
       expect(resPartial.isValid, isFalse);
@@ -406,7 +417,8 @@ void main() {
         validUntil: 'SEUMUR HIDUP',
         confidenceScore: 1.0,
         isDukcapilReady: true,
-        rawText: 'PROVINSI DAERAH ISTIMEWA YOGYAKARTA\nNIK 3403071401030001\nNama FANES SETIAWAN',
+        rawText:
+            'PROVINSI DAERAH ISTIMEWA YOGYAKARTA\nNIK 3403071401030001\nNama FANES SETIAWAN',
       );
       final resValid = KtpExtractor.validateKtpReadability(
         completeKtp,
@@ -419,7 +431,9 @@ void main() {
       expect(resValid.errorMessage, isNull);
     });
 
-    test('DocumentCropper.createZoomedKtpBands generates 4 zoomed bands for landscape KTP and skips portrait', () async {
+    test(
+        'DocumentCropper.createZoomedKtpBands generates 4 zoomed bands for landscape KTP and skips portrait',
+        () async {
       final landscapeImg = img.Image(width: 950, height: 600);
       final landscapeFile = File(
         '${Directory.systemTemp.path}/test_ktp_landscape_${DateTime.now().microsecondsSinceEpoch}.jpg',
@@ -444,7 +458,12 @@ void main() {
         }
         expect(portraitBands, isEmpty);
       } finally {
-        for (final f in [landscapeFile, portraitFile, ...landscapeBands, ...portraitBands]) {
+        for (final f in [
+          landscapeFile,
+          portraitFile,
+          ...landscapeBands,
+          ...portraitBands
+        ]) {
           if (await f.exists()) {
             await f.delete();
           }
@@ -452,7 +471,9 @@ void main() {
       }
     });
 
-    test('Name candidate ignores stray colon-gap token while preserving real S-initial names', () {
+    test(
+        'Name candidate ignores stray colon-gap token while preserving real S-initial names',
+        () {
       // Stray single-character colon artifact before aligned value column
       final colonArtifact = _buildRecognized([
         _line('PROVINSI JAWA TENGAH', left: 200, top: 20),
@@ -512,12 +533,15 @@ void main() {
           KtpExtractor.pickBestAndMerge([noisyPass, cleanPassA, cleanPassB]);
       expect(consensus.name, 'PUTRA PRATAMA');
 
-      final tieConflict = KtpExtractor.pickBestAndMerge([noisyPass, cleanPassA]);
+      final tieConflict =
+          KtpExtractor.pickBestAndMerge([noisyPass, cleanPassA]);
       expect(tieConflict.fieldsNeedingVerification, contains('name'));
       expect(tieConflict.confidenceScore, lessThan(1.0));
     });
 
-    test('Address preserves Roman numeral III across split tokens, multiline wrap, and multi-pass', () {
+    test(
+        'Address preserves Roman numeral III across split tokens, multiline wrap, and multi-pass',
+        () {
       // Split tokens on same row ("DUSUN SARI" + "III")
       final splitSameRow = _buildRecognized([
         _line('PROVINSI JAWA BARAT', left: 200, top: 20),
@@ -529,7 +553,8 @@ void main() {
         _line('RT/RW', left: 60, top: 245, width: 90),
         _line('001/007', left: 240, top: 245),
       ]);
-      expect(KtpExtractor.extractFromOcr(splitSameRow).address, 'DUSUN SARI III');
+      expect(
+          KtpExtractor.extractFromOcr(splitSameRow).address, 'DUSUN SARI III');
 
       // Adjacent split Roman tokens ("DUSUN SARI I" + "II")
       final splitRomanParts = _buildRecognized([
@@ -587,7 +612,9 @@ void main() {
       expect(merged.address, 'DUSUN SARI III');
     });
 
-    test('Normalizes LAK-LAKI and variant gender OCR typos using valid dictionary', () {
+    test(
+        'Normalizes LAK-LAKI and variant gender OCR typos using valid dictionary',
+        () {
       for (final variant in [
         'LAK-LAKI',
         'LAK - LAKI',
@@ -618,7 +645,9 @@ void main() {
       }
     });
 
-    test('Multiple dates in document do not leak signature or expiry date into birthDay', () {
+    test(
+        'Multiple dates in document do not leak signature or expiry date into birthDay',
+        () {
       // Case 1: Tempat/Tgl Lahir readable alongside signature date & Berlaku Hingga date
       final withAllDates = _buildRecognized([
         _line('PROVINSI JAWA TENGAH', left: 200, top: 20),
@@ -653,7 +682,9 @@ void main() {
       expect(modelNoBirth.validUntil, '22-02-2017');
     });
 
-    test('Ignores external OCR noise outside identity fields and separates confidence metrics', () {
+    test(
+        'Ignores external OCR noise outside identity fields and separates confidence metrics',
+        () {
       final noisyExternal = _buildRecognized([
         _line('PROVINSI DAERAH ISTIMEWA YOGYAKARTA', left: 180, top: 20),
         _line('KABUPATEN GUNUNGKIDUL', left: 260, top: 50),
@@ -684,8 +715,10 @@ void main() {
       expect(model.name, 'BUDI SANTOSO');
       expect(model.address, 'BLEKONANG III');
       expect(model.birthDay, '14-01-2003');
-      expect(model.religion, isNull); // Must not guess KRISTEN from KABUPATEN or BUDDHA from BUDI
-      expect(model.marital, isNull); // Must not guess BELUM KAWIN from BELUM/TIDAK BEKERJA
+      expect(model.religion,
+          isNull); // Must not guess KRISTEN from KABUPATEN or BUDDHA from BUDI
+      expect(model.marital,
+          isNull); // Must not guess BELUM KAWIN from BELUM/TIDAK BEKERJA
       expect(model.occupation, 'BELUM/TIDAK BEKERJA');
 
       // Separated confidence & verification flags: missing RT/RW prevents 100% score
@@ -697,7 +730,9 @@ void main() {
       expect(model.fieldsNeedingVerification, contains('rtRw'));
     });
 
-    test('Final audit: mergeModels flags multi-pass conflicts and NIK region never overwrites mismatched address/city', () {
+    test(
+        'Final audit: mergeModels flags multi-pass conflicts and NIK region never overwrites mismatched address/city',
+        () {
       // 1. mergeModels flags conflicting name & non-prefix address, but allows clean extension
       const passA = KtpModel(
         nik: '3403071401030001',
@@ -750,7 +785,9 @@ void main() {
       );
     });
 
-    test('Bug 1 (P0): Marital status handles BELMKAWIN and BEL LMKAWIN without flipping to KAWIN', () {
+    test(
+        'Bug 1 (P0): Marital status handles BELMKAWIN and BEL LMKAWIN without flipping to KAWIN',
+        () {
       for (final rawMarital in [
         'Status Perkawinan: BELMKAWIN',
         'Status Perkawinan: BELUMKAWIN',
@@ -783,7 +820,9 @@ void main() {
       expect(KtpExtractor.extractFromOcr(married).marital, 'KAWIN');
     });
 
-    test('Bug 2 (P0): NIK fallback runs before birthDay/gender decode and parses spaced date 14-01 2003', () {
+    test(
+        'Bug 2 (P0): NIK fallback runs before birthDay/gender decode and parses spaced date 14-01 2003',
+        () {
       // Case A: NIK only recovered via fallback (e.g. D -> 0) and birthDay/gender missing in OCR text
       final nikViaFallback = _buildRecognized([
         _line('PROVINSI DAERAH ISTIMEWA YOGYAKARTA', left: 180, top: 20),
@@ -828,7 +867,9 @@ void main() {
       expect(modelInvalid.gender, isNull);
     });
 
-    test('Bug 3 (P0): Address stops before RT/RW digits (# 00100) and garbled Kel/Kec rows while keeping valid numbers/Romans', () {
+    test(
+        'Bug 3 (P0): Address stops before RT/RW digits (# 00100) and garbled Kel/Kec rows while keeping valid numbers/Romans',
+        () {
       // Address must NOT absorb '# 00100' when RT/RW label is damaged ('RIRWE')
       final rtRwFragmentBelow = _buildRecognized([
         _line('PROVINSI DAERAH ISTIMEWA YOGYAKARTA', left: 180, top: 20),
@@ -841,7 +882,8 @@ void main() {
         _line('KelDeSE', left: 60, top: 270, width: 90),
         _line('TEPUS', left: 240, top: 270),
       ]);
-      expect(KtpExtractor.extractFromOcr(rtRwFragmentBelow).address, 'BLEKONANG');
+      expect(
+          KtpExtractor.extractFromOcr(rtRwFragmentBelow).address, 'BLEKONANG');
 
       // Address must NOT absorb subDistrict/district ('EPUS') when label 'KelDeSE' is garbled
       final garbledLabelRow = _buildRecognized([
@@ -876,7 +918,9 @@ void main() {
       );
     });
 
-    test('Bug 4 (P1): Place of birth strips giLahir/GLAHI typos without corrupting GIANYAR', () {
+    test(
+        'Bug 4 (P1): Place of birth strips giLahir/GLAHI typos without corrupting GIANYAR',
+        () {
       for (final rawBirth in [
         'GILAHIRGUNUNGKIDUL, 14-01-2003',
         'giLahirGUNUNGKIDUL, 14-01-2003',
@@ -907,7 +951,9 @@ void main() {
       expect(KtpExtractor.extractFromOcr(gianyar).placeBirth, 'GIANYAR');
     });
 
-    test('Bug 5 (P1): ValidUntil prefers SEUMUR HIDUP on Hingga line and rejects signature date 31-01-2020', () {
+    test(
+        'Bug 5 (P1): ValidUntil prefers SEUMUR HIDUP on Hingga line and rejects signature date 31-01-2020',
+        () {
       // Single-pass: "Hingga SEUMUR HIDUP" followed by signature date "31-01-2020" below
       final splitHinggaPass = _buildRecognized([
         _line('IK', left: 40, top: 90, width: 40),
@@ -949,10 +995,13 @@ void main() {
         _line(': 22-02-2017', left: 240, top: 455, width: 150),
         _line('02-12-2012', left: 760, top: 455, width: 140),
       ]);
-      expect(KtpExtractor.extractFromOcr(legacyDatedKtp).validUntil, '22-02-2017');
+      expect(
+          KtpExtractor.extractFromOcr(legacyDatedKtp).validUntil, '22-02-2017');
     });
 
-    test('Audit isDukcapilReady: distinguishes isStructurallyValid from isDukcapilReady across all 8 readiness cases', () {
+    test(
+        'Audit isDukcapilReady: distinguishes isStructurallyValid from isDukcapilReady across all 8 readiness cases',
+        () {
       List<TextLine> fullKtpLines({
         String province = 'PROVINSI JAWA TENGAH',
         String city = 'KABUPATEN PEKALONGAN',
@@ -1019,7 +1068,8 @@ void main() {
             cline('Pekerjaan', left: 40, top: 395, width: 110),
             cline('PEDAGANG', left: 240, top: 395),
             cline('Kewarganegaraan : WNI', left: 40, top: 425, width: 240),
-            cline('Berlaku Hingga: SEUMUR HIDUP', left: 40, top: 455, width: 280),
+            cline('Berlaku Hingga: SEUMUR HIDUP',
+                left: 40, top: 455, width: 280),
           ],
         ];
       }
@@ -1034,7 +1084,8 @@ void main() {
       );
       expect(nikMismatch.isStructurallyValid, isTrue);
       expect(nikMismatch.isDukcapilReady, isFalse);
-      expect(nikMismatch.fieldsNeedingVerification, containsAll(['nik', 'birthDay']));
+      expect(nikMismatch.fieldsNeedingVerification,
+          containsAll(['nik', 'birthDay']));
 
       final sample1LowConf = KtpExtractor.extractFromOcr(
         _buildRecognized(fullKtpLines(
@@ -1101,7 +1152,8 @@ void main() {
       expect(decodedBirthModel.fieldsNeedingVerification, contains('birthDay'));
 
       // 5. Multi-pass OCR conflict (e.g. different NIK or Name across passes)
-      final passA = KtpExtractor.extractFromOcr(_buildRecognized(fullKtpLines()));
+      final passA =
+          KtpExtractor.extractFromOcr(_buildRecognized(fullKtpLines()));
       final passB = KtpExtractor.extractFromOcr(
         _buildRecognized(fullKtpLines(nik: '3326093003780012')),
       );
@@ -1111,7 +1163,8 @@ void main() {
       expect(conflictMerged.fieldsNeedingVerification, contains('nik'));
       expect(
         conflictMerged.validationNotes,
-        contains('Peringatan: Kandidat NIK berbeda antar pass OCR; perlu verifikasi'),
+        contains(
+            'Peringatan: Kandidat NIK berbeda antar pass OCR; perlu verifikasi'),
       );
 
       // 6. Mandatory field missing (e.g. address missing, or name missing)
@@ -1146,7 +1199,8 @@ void main() {
       final nameDiffPass = KtpExtractor.extractFromOcr(
         _buildRecognized(fullKtpLines(name: 'AMAD FAOZI')),
       );
-      final nameConflict = KtpExtractor.pickBestAndMerge([cleanReady, nameDiffPass]);
+      final nameConflict =
+          KtpExtractor.pickBestAndMerge([cleanReady, nameDiffPass]);
       expect(nameConflict.isStructurallyValid, isTrue);
       expect(nameConflict.isDukcapilReady, isFalse);
       expect(nameConflict.fieldsNeedingVerification, contains('name'));
@@ -1154,7 +1208,8 @@ void main() {
       final addrDiffPass = KtpExtractor.extractFromOcr(
         _buildRecognized(fullKtpLines(address: 'JL. MERDEKA NO. 9')),
       );
-      final addrConflict = KtpExtractor.pickBestAndMerge([cleanReady, addrDiffPass]);
+      final addrConflict =
+          KtpExtractor.pickBestAndMerge([cleanReady, addrDiffPass]);
       expect(addrConflict.isStructurallyValid, isTrue);
       expect(addrConflict.isDukcapilReady, isFalse);
       expect(addrConflict.fieldsNeedingVerification, contains('address'));
@@ -1164,7 +1219,8 @@ void main() {
         _buildRecognized(fullKtpLines(nik: '3326O91003780012')),
       );
       final otherNamePass = KtpExtractor.extractFromOcr(
-        _buildRecognized(fullKtpLines(nik: '3326O91003780012', name: 'AMAD FAOZI')),
+        _buildRecognized(
+            fullKtpLines(nik: '3326O91003780012', name: 'AMAD FAOZI')),
       );
       final mergedWithOverride =
           KtpExtractor.pickBestAndMerge([normalizedPass, otherNamePass]);
@@ -1176,11 +1232,14 @@ void main() {
       );
       expect(
         mergedWithOverride.validationNotes,
-        contains('Peringatan: NIK hasil normalisasi/fallback OCR; perlu verifikasi'),
+        contains(
+            'Peringatan: NIK hasil normalisasi/fallback OCR; perlu verifikasi'),
       );
     });
 
-    test('Final audit validateKtpReadability: decouples photo quality from isDukcapilReady and rejects blurry/dark/cropped photos', () {
+    test(
+        'Final audit validateKtpReadability: decouples photo quality from isDukcapilReady and rejects blurry/dark/cropped photos',
+        () {
       // Blurry / dark OCR read: structurally valid core and fields populated via fallback/low conf,
       // yet low textConfidence (< 0.60) / fieldValidationConfidence (< 0.65) must be rejected.
       const blurryOrDarkModel = KtpModel(
@@ -1280,8 +1339,160 @@ void main() {
       // Equatable equality considers isStructurallyValid and isDukcapilReady
       expect(
         const KtpModel(nik: '3326091003780012', isStructurallyValid: true),
-        isNot(equals(const KtpModel(nik: '3326091003780012', isStructurallyValid: false))),
+        isNot(equals(const KtpModel(
+            nik: '3326091003780012', isStructurallyValid: false))),
       );
+    });
+  });
+
+  group('High-Res Crop Geometry & Field Isolation Regression Tests', () {
+    TextLine rectLine(String text, double l, double t, double r, double b,
+        {double conf = 0.78}) {
+      return TextLine(
+        text: text,
+        elements: const [],
+        boundingBox: Rect.fromLTRB(l, t, r, b),
+        recognizedLanguages: const ['id'],
+        cornerPoints: [
+          Point<int>(l.round(), t.round()),
+          Point<int>(r.round(), t.round()),
+          Point<int>(r.round(), b.round()),
+          Point<int>(l.round(), b.round()),
+        ],
+        confidence: conf,
+        angle: 0.0,
+      );
+    }
+
+    test(
+        'High-res 2374x1497 slightly tilted crop maps Name, PlaceBirth, Address, RT/RW without bleeding',
+        () {
+      final recognized = _buildRecognized([
+        rectLine('NIK', 89, 214, 250, 293, conf: 0.82),
+        rectLine('Nama', 86, 358, 245, 420, conf: 0.82),
+        rectLine('PROVINSI DAERAH ISTIMEWA YOGYAKARTA', 394, 33, 1940, 198,
+            conf: 0.73),
+        rectLine('KABUPATEN GUNUNGKIDUL', 658, 138, 1644, 257, conf: 0.81),
+        rectLine('Jenis kelamin', 84, 497, 450, 567, conf: 0.78),
+        rectLine('Alamat', 88, 564, 280, 625, conf: 0.79),
+        rectLine('Tempatfgl LahirGUNUNGKIDL, 14-01-2003', 116, 426, 1420, 547,
+            conf: 0.77),
+        rectLine('RT/RW', 218, 636, 420, 698, conf: 0.60),
+        rectLine('Kel/Desa', 217, 706, 473, 773, conf: 0.73),
+        rectLine('340307140103000l', 572, 245, 1520, 375, conf: 0.64),
+        rectLine('Agama', 80, 844, 276, 907, conf: 0.88),
+        rectLine('FANES SETIAWAN', 597, 390, 1157, 467, conf: 0.73),
+        rectLine('LAKELAKI', 647, 523, 930, 590, conf: 0.52),
+        rectLine(':BLEKONANG Ill', 602, 592, 1074, 662, conf: 0.63),
+        rectLine('001/007', 659, 660, 856, 718, conf: 0.65),
+        rectLine('TEPUS', 660, 725, 848, 786, conf: 0.52),
+        rectLine('KecamatanTEPUS', 218, 779, 838, 852, conf: 0.75),
+        rectLine('ISAME', 642, 857, 856, 917, conf: 0.43),
+        rectLine('Status Perkawinan: BEUMKANIN', 80, 910, 1067, 985,
+            conf: 0.80),
+        rectLine('Pekerjaan', 81, 976, 362, 1044, conf: 0.89),
+        rectLine('Kewarganegaraan: WNE', 81, 1046, 785, 1118, conf: 0.81),
+        rectLine('Gol. Darah B', 1132, 548, 1513, 611, conf: 0.71),
+        rectLine('PELAJAR/MAHASISWA', 599, 988, 1289, 1054, conf: 0.75),
+        rectLine('Berlaku HinggaSEUMUR HIDUP', 110, 1111, 1118, 1187,
+            conf: 0.80),
+        rectLine('GUNUNGKIDUL', 1749, 1037, 2150, 1089, conf: 0.80),
+        rectLine('31-01-2020', 1823, 1094, 2092, 1140, conf: 0.83),
+      ]);
+
+      final result = KtpExtractor.extractFromOcr(recognized);
+      expect(result.nik, '3403071401030001');
+      expect(result.name, 'FANES SETIAWAN');
+      expect(result.placeBirth, isNot('LAKELAKI'));
+      expect(result.placeBirth, isNot('3403071401030001'));
+      expect(result.placeBirth, 'GUNUNGKIDL');
+      expect(result.birthDay, '14-01-2003');
+      expect(result.gender, 'LAKI-LAKI');
+      expect(result.address, isNotNull);
+      expect(result.address, contains('BLEKONANG'));
+      expect(result.address, isNot(contains('PROVINSI')));
+      expect(result.rt, '001');
+      expect(result.rw, '007');
+      expect(result.subDistrict, 'TEPUS');
+      expect(result.district, 'TEPUS');
+      expect(result.fieldsNeedingVerification, containsAll(['nik', 'gender']));
+      expect(result.isDukcapilReady, isFalse);
+    });
+
+    test('Province text is never assigned to name', () {
+      final recognized = _buildRecognized([
+        rectLine('Nama', 80, 180, 220, 220),
+        rectLine('PROVINSI DAERAH ISTIMEWA YOGYAKARTA', 80, 240, 720, 280),
+        rectLine('KABUPATEN GUNUNGKIDUL', 80, 290, 520, 330),
+        rectLine('NIK', 80, 120, 180, 160),
+        rectLine('3403071401030001', 260, 120, 560, 160),
+      ]);
+
+      final result = KtpExtractor.extractFromOcr(recognized);
+      expect(result.name, isNull);
+      expect(result.isDukcapilReady, isFalse);
+    });
+
+    test('16-digit NIK is never assigned to placeBirth', () {
+      final recognized = _buildRecognized([
+        rectLine('NIK', 80, 100, 180, 130),
+        rectLine('TempatAg Lahir', 80, 180, 280, 210),
+        rectLine('3403071401030001', 80, 220, 420, 255),
+      ]);
+
+      final result = KtpExtractor.extractFromOcr(recognized);
+      expect(result.placeBirth, isNull);
+      expect(result.isDukcapilReady, isFalse);
+    });
+
+    test('TEMPAT LAHIR / TEMPATAG LAHIR label is never assigned as value', () {
+      final recognized = _buildRecognized([
+        rectLine('TempatAg Lahir', 80, 180, 280, 210),
+        rectLine('Kel/Desa', 80, 220, 240, 250),
+        rectLine('TempatAg Lahir', 260, 255, 500, 285),
+        rectLine('Kecamatan', 80, 300, 260, 330),
+        rectLine('TEPUS', 280, 300, 420, 330),
+      ]);
+
+      final result = KtpExtractor.extractFromOcr(recognized);
+      expect(result.placeBirth, isNull);
+      expect(result.subDistrict, isNull);
+      expect(result.isDukcapilReady, isFalse);
+    });
+
+    test('Address is never filled with repeated province header text', () {
+      final recognized = _buildRecognized([
+        rectLine('Alamat', 80, 220, 220, 250),
+        rectLine('PROVINSI DAERAH ISTIMEWA YOGYAKARTA', 80, 260, 720, 290),
+        rectLine('PROVINSI DAERAH ISTIMEWA YOGYAKARTA', 80, 295, 720, 325),
+        rectLine('NIK', 80, 100, 180, 130),
+        rectLine('3403071401030001', 260, 100, 560, 130),
+      ]);
+
+      final result = KtpExtractor.extractFromOcr(recognized);
+      expect(result.address, isNull);
+      expect(result.isDukcapilReady, isFalse);
+
+      // Multi-pass merge also never replaces a valid address with header noise
+      const cleanPass = KtpModel(
+        nik: '3403071401030001',
+        name: 'FANES SETIAWAN',
+        placeBirth: 'GUNUNGKIDUL',
+        birthDay: '14-01-2003',
+        gender: 'LAKI-LAKI',
+        address: 'BLEKONANG III',
+      );
+      const noisyPass = KtpModel(
+        nik: '3403071401030001',
+        name: 'PROVINSI DAERAH ISTIMEWA YOGYAKARTA',
+        placeBirth: '3403071401030001',
+        address:
+            'PROVINSI DAERAH ISTIMEWA YOGYAKARTA PROVINSI DAERAH ISTIMEWA YOGYAKARTA',
+      );
+      final merged = KtpExtractor.pickBestAndMerge([noisyPass, cleanPass]);
+      expect(merged.name, 'FANES SETIAWAN');
+      expect(merged.placeBirth, 'GUNUNGKIDUL');
+      expect(merged.address, 'BLEKONANG III');
     });
   });
 }

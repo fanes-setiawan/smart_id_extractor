@@ -20,7 +20,7 @@ class SmartDocumentStepperHeader extends StatelessWidget {
   /// Optional set of steps that have already been completed (e.g. `{1}` or `{1, 2}`).
   final Set<int> completedSteps;
 
-  /// Custom badge text. If omitted, uses [activeType.badgeLabel].
+  /// Custom badge text. If omitted, uses `activeType.badgeLabel`.
   final String? badgeText;
 
   /// Callback when user taps a specific step, if interactive switching is enabled.
@@ -186,14 +186,18 @@ class SmartDocumentStepperHeader extends StatelessWidget {
     );
   }
 
-  Widget _buildProgressBar({required bool isActiveOrDone, bool isCurrentOrange = false}) {
+  Widget _buildProgressBar(
+      {required bool isActiveOrDone, bool isCurrentOrange = false}) {
     Color barColor;
     if (isActiveOrDone) {
-      barColor = const Color(0xFF0B3866); // Dark blue for successfully completed step
+      barColor =
+          const Color(0xFF0B3866); // Dark blue for successfully completed step
     } else if (isCurrentOrange) {
-      barColor = const Color(0xFFFD990F); // Orange for currently ongoing/active step before capture success
+      barColor = const Color(
+          0xFFFD990F); // Orange for currently ongoing/active step before capture success
     } else {
-      barColor = const Color(0xFFE2E8F0); // Light grey for upcoming pending step
+      barColor =
+          const Color(0xFFE2E8F0); // Light grey for upcoming pending step
     }
 
     return Container(
@@ -271,7 +275,9 @@ class SmartDocumentStepperHeader extends StatelessWidget {
                 fontFamily: 'PlusJakartaSans',
                 color: textColor,
                 fontSize: 11.sp,
-                fontWeight: isCurrent || isCompleted ? FontWeight.w700 : FontWeight.w500,
+                fontWeight: isCurrent || isCompleted
+                    ? FontWeight.w700
+                    : FontWeight.w500,
               ),
             ),
           ),
@@ -280,4 +286,3 @@ class SmartDocumentStepperHeader extends StatelessWidget {
     );
   }
 }
-
