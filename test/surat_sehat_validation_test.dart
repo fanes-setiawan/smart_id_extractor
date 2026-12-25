@@ -38,8 +38,10 @@ SIP: 503/441/SIP.D/2022
 NIP: 198506122010012015
 ''';
 
-    test('Validates authentic Surat Sehat with default options successfully', () {
-      final result = SmartIdExtractor.validateSuratSehatFromText(validSuratSehatText);
+    test('Validates authentic Surat Sehat with default options successfully',
+        () {
+      final result =
+          SmartIdExtractor.validateSuratSehatFromText(validSuratSehatText);
 
       expect(result.isValid, isTrue);
       expect(result.hasHeader, isTrue);
@@ -108,7 +110,8 @@ Menyatakan keadaan SEHAT.
         isTrue,
       );
       expect(
-        strictResult.missingRequirements.any((m) => m.contains('fasilitas kesehatan')),
+        strictResult.missingRequirements
+            .any((m) => m.contains('fasilitas kesehatan')),
         isTrue,
       );
 
@@ -126,8 +129,10 @@ Menyatakan keadaan SEHAT.
 
     test('SmartDocumentType extension values are correct', () {
       expect(SmartDocumentType.ktp.defaultTitle, 'Upload Berkas KTP');
-      expect(SmartDocumentType.kartuKeluarga.defaultTitle, 'Upload Berkas (KK)');
-      expect(SmartDocumentType.suratSehat.defaultTitle, 'Upload Surat Keterangan Sehat');
+      expect(
+          SmartDocumentType.kartuKeluarga.defaultTitle, 'Upload Berkas (KK)');
+      expect(SmartDocumentType.suratSehat.defaultTitle,
+          'Upload Surat Keterangan Sehat');
 
       expect(SmartDocumentType.ktp.badgeLabel, 'Kartu Tanda Penduduk');
       expect(SmartDocumentType.kartuKeluarga.badgeLabel, 'Kartu Keluarga');
@@ -138,10 +143,13 @@ Menyatakan keadaan SEHAT.
       expect(SmartDocumentType.suratSehat.shutterLabel, 'Ambil Foto');
 
       expect(SmartDocumentType.ktp.submitButtonLabel, 'Kirim');
-      expect(SmartDocumentType.suratSehat.submitButtonLabel, 'Kirim & Selesaikan Verifikasi');
+      expect(SmartDocumentType.suratSehat.submitButtonLabel,
+          'Kirim & Selesaikan Verifikasi');
     });
 
-    test('Simple keyword mode validates text + "sehat" / "surat sehat" without requiring patient name', () {
+    test(
+        'Simple keyword mode validates text + "sehat" / "surat sehat" without requiring patient name',
+        () {
       const opts = SuratSehatValidationOptions(simpleKeywordMode: true);
 
       // Handwritten blank form where only printed "SURAT KETERANGAN SEHAT" is readable
@@ -181,4 +189,3 @@ Menyatakan keadaan SEHAT.
     });
   });
 }
-

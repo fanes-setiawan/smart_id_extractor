@@ -28,7 +28,8 @@ class SmartDocumentWatermarkPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final Rect cardRect = Offset.zero & size;
-    final rrect = RRect.fromRectAndRadius(cardRect, Radius.circular(cornerRadius));
+    final rrect =
+        RRect.fromRectAndRadius(cardRect, Radius.circular(cornerRadius));
 
     // Outer subtle border
     final Paint borderPaint = Paint()
@@ -232,7 +233,8 @@ class SmartDocumentWatermarkPainter extends CustomPainter {
     )..layout();
     bottomR.paint(
       canvas,
-      Offset(size.width - bottomR.width - (size.width * 0.08), size.height * 0.86),
+      Offset(
+          size.width - bottomR.width - (size.width * 0.08), size.height * 0.86),
     );
   }
 
@@ -278,11 +280,14 @@ class SmartDocumentWatermarkPainter extends CustomPainter {
     // 3. Golongan SIM Badge (Top Right Badge e.g. "A" or "C")
     final double badgeRight = size.width * 0.90;
     final double badgeTop = size.height * 0.07;
-    final Rect badgeRect = Rect.fromLTWH(badgeRight - 22.0, badgeTop, 20.0, 20.0);
+    final Rect badgeRect =
+        Rect.fromLTWH(badgeRight - 22.0, badgeTop, 20.0, 20.0);
     final Paint badgePaint = Paint()
       ..color = const Color(0xFF1E3A5F).withOpacity(0.20)
       ..style = PaintingStyle.fill;
-    canvas.drawRRect(RRect.fromRectAndRadius(badgeRect, const Radius.circular(5.0)), badgePaint);
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(badgeRect, const Radius.circular(5.0)),
+        badgePaint);
 
     final TextPainter badgeText = TextPainter(
       text: const TextSpan(
@@ -335,8 +340,10 @@ class SmartDocumentWatermarkPainter extends CustomPainter {
     final double photoWidth = size.width * 0.24;
     final double photoHeight = size.height * 0.52;
 
-    final Rect photoRect = Rect.fromLTWH(photoLeft, photoTop, photoWidth, photoHeight);
-    final RRect photoRRect = RRect.fromRectAndRadius(photoRect, const Radius.circular(8.0));
+    final Rect photoRect =
+        Rect.fromLTWH(photoLeft, photoTop, photoWidth, photoHeight);
+    final RRect photoRRect =
+        RRect.fromRectAndRadius(photoRect, const Radius.circular(8.0));
 
     // Photo background
     final Paint photoBg = Paint()
@@ -674,7 +681,8 @@ class SmartDocumentWatermarkPainter extends CustomPainter {
     final Path signPath = Path()
       ..moveTo(signCenterX - 14, badgeY + 4)
       ..quadraticBezierTo(signCenterX - 6, badgeY - 10, signCenterX, badgeY)
-      ..quadraticBezierTo(signCenterX + 6, badgeY + 8, signCenterX + 14, badgeY - 6);
+      ..quadraticBezierTo(
+          signCenterX + 6, badgeY + 8, signCenterX + 14, badgeY - 6);
     canvas.drawPath(signPath, signPaint);
 
     final TextPainter signText = TextPainter(
@@ -723,8 +731,10 @@ class SmartDocumentWatermarkPainter extends CustomPainter {
       ..strokeWidth = 6.0
       ..strokeCap = StrokeCap.round;
 
-    canvas.drawLine(Offset(12, laserY), Offset(size.width - 12, laserY), laserGlowPaint);
-    canvas.drawLine(Offset(12, laserY), Offset(size.width - 12, laserY), laserLinePaint);
+    canvas.drawLine(
+        Offset(12, laserY), Offset(size.width - 12, laserY), laserGlowPaint);
+    canvas.drawLine(
+        Offset(12, laserY), Offset(size.width - 12, laserY), laserLinePaint);
   }
 
   void _drawOrangeCornerBrackets(Canvas canvas, Size size) {

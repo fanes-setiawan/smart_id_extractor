@@ -14,7 +14,7 @@ class PassportModel extends Equatable {
   final String? compositeCheckDigit;
   final String? mrz1;
   final String? mrz2;
-  
+
   const PassportModel({
     this.documentType,
     this.issuingCountry,

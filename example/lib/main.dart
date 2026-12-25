@@ -8,8 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:smart_id_extractor/smart_id_extractor.dart';
 import 'package:smart_id_extractor/utils/utils.dart';
 
-import 'crop_comparison_screen.dart';
-import 'experiment_ocr_export.dart';
+import 'ktp_processing_inspector_screen.dart';
 
 void main() {
   runApp(const MyApp());
@@ -79,8 +78,10 @@ class _MainScreenState extends State<MainScreen>
   File? _ktpImage;
   File? _ktpPhoto;
   KtpModel? _ktpModel;
+  KtpCropResult? _ktpCropResult;
+  KtpExtractionPipelineResult? _ktpPipelineResult;
+  int? _ktpSelectedOrientationDeg;
   bool _isProcessingKtp = false;
-  int _experimentDocIndex = 1;
 
   File? _kkImage;
   KartuKeluargaValidationResult? _kkValidationResult;
@@ -253,6 +254,9 @@ class _MainScreenState extends State<MainScreen>
                 _ktpImage = null;
                 _ktpPhoto = null;
                 _ktpModel = null;
+                _ktpCropResult = null;
+                _ktpPipelineResult = null;
+                _ktpSelectedOrientationDeg = null;
               });
             },
           ),
@@ -421,96 +425,78 @@ class _MainScreenState extends State<MainScreen>
                     ),
                   ],
                 ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    side: const BorderSide(color: Color(0xFF0F766E)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.biotech_outlined,
+                      size: 18, color: Color(0xFF0F766E)),
+                  label: const Text(
+                    'KTP Processing Inspector (Visual Crop)',
+                    style: TextStyle(
+                      color: Color(0xFF0F766E),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => KtpProcessingInspectorScreen(
+                          initialResult: _ktpPipelineResult,
+                        ),
+                      ),
+                    );
+                  },
+                ),
               ],
             ),
           ),
         ),
         if (_isProcessingKtp) _buildLoadingIndicator('Mengekstrak data KTP...'),
+        if (!_isProcessingKtp && _ktpCropResult != null) ...[
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Tahap Crop (OCR-Free): ${_ktpCropResult!.detected ? "Berhasil" : "Fallback Original"}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Metode: ${_ktpCropResult!.method} | '
+                    'Orientasi Akhir: ${_ktpSelectedOrientationDeg ?? _ktpCropResult!.orientationDegrees}° | '
+                    'Conf: ${(_ktpCropResult!.confidence * 100).toStringAsFixed(0)}%',
+                    style: const TextStyle(fontSize: 12, color: Colors.black54),
+                  ),
+                  if (_ktpCropResult!.statusMessage != null)
+                    Text(
+                      _ktpCropResult!.statusMessage!,
+                      style:
+                          const TextStyle(fontSize: 12, color: Colors.black54),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
         if (!_isProcessingKtp && _ktpModel != null) ...[
           const SizedBox(height: 16),
           _buildKtpResult(),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: () async {
-              final docId =
-                  'doc_${_experimentDocIndex.toString().padLeft(4, '0')}';
-              final file = await ExperimentOcrExport.saveOcrResult(
-                docId: docId,
-                model: _ktpModel!,
-              );
-              if (!mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Exported $docId -> ${file.path}')),
-              );
-              setState(() {
-                _experimentDocIndex =
-                    _experimentDocIndex >= 5 ? 1 : _experimentDocIndex + 1;
-              });
-            },
-            icon: const Icon(Icons.science_outlined),
-            label: Text(
-              'Export OCR doc_${_experimentDocIndex.toString().padLeft(4, '0')}',
-            ),
-          ),
-          const SizedBox(height: 8),
-          _buildMaritalDiagnostic(_ktpModel!),
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => const CropComparisonScreen(),
-                ),
-              );
-            },
-            icon: const Icon(Icons.compare_outlined),
-            label: const Text('Buka Perbandingan Crop (Eksperimen)'),
-          ),
         ],
         const SizedBox(height: 32),
       ],
-    );
-  }
-
-  Widget _buildMaritalDiagnostic(KtpModel model) {
-    final raw = model.rawText ?? '';
-    final matchedLines = raw
-        .split('\n')
-        .where((line) {
-          final upper = line.toUpperCase();
-          return upper.contains('KAWIN') ||
-              upper.contains('BELUM') ||
-              upper.contains('PERKAWINAN');
-        })
-        .toList();
-
-    return Card(
-      child: ExpansionTile(
-        leading: const Icon(Icons.bug_report_outlined),
-        title: const Text('Diagnostic Status Perkawinan (Sementara)'),
-        subtitle: Text('KtpModel.marital: ${model.marital ?? "-"}'),
-        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        expandedCrossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Baris KAWIN / BELUM / PERKAWINAN:',
-            style: TextStyle(fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 4),
-          SelectableText(
-            matchedLines.isEmpty
-                ? '(tidak ditemukan)'
-                : matchedLines.join('\n'),
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            'Raw OCR Lengkap:',
-            style: TextStyle(fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 4),
-          SelectableText(raw.isEmpty ? '(kosong)' : raw),
-        ],
-      ),
     );
   }
 
@@ -1023,7 +1009,7 @@ class _MainScreenState extends State<MainScreen>
               borderRadius: BorderRadius.circular(16),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF0B3866).withOpacity(0.25),
+                  color: const Color(0xFF0B3866).withValues(alpha: 0.25),
                   blurRadius: 12,
                   offset: const Offset(0, 4),
                 ),
@@ -1034,7 +1020,7 @@ class _MainScreenState extends State<MainScreen>
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFD990F).withOpacity(0.15),
+                    color: const Color(0xFFFD990F).withValues(alpha: 0.15),
                     shape: BoxShape.circle,
                     border: Border.all(
                       color: const Color(0xFFFD990F),
@@ -1093,7 +1079,8 @@ class _MainScreenState extends State<MainScreen>
                         ),
                         boxShadow: [
                           BoxShadow(
-                            color: const Color(0xFF10B981).withOpacity(0.2),
+                            color:
+                                const Color(0xFF10B981).withValues(alpha: 0.2),
                             blurRadius: 15,
                             spreadRadius: 2,
                           ),
@@ -1447,7 +1434,8 @@ class _MainScreenState extends State<MainScreen>
                               color: const Color(0xFF10B981), width: 1.5),
                           boxShadow: [
                             BoxShadow(
-                              color: const Color(0xFF10B981).withOpacity(0.12),
+                              color: const Color(0xFF10B981)
+                                  .withValues(alpha: 0.12),
                               blurRadius: 8,
                               offset: const Offset(0, 3),
                             ),
@@ -1471,8 +1459,8 @@ class _MainScreenState extends State<MainScreen>
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 8, vertical: 4),
                               decoration: BoxDecoration(
-                                color:
-                                    const Color(0xFF10B981).withOpacity(0.12),
+                                color: const Color(0xFF10B981)
+                                    .withValues(alpha: 0.12),
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: const Text(
@@ -1691,8 +1679,10 @@ class _MainScreenState extends State<MainScreen>
               children: [
                 _buildQaMetricChip('Pipeline', model.pipelineConfidence),
                 _buildQaMetricChip('Text OCR', model.textConfidence),
-                _buildQaMetricChip('Validasi Field', model.fieldValidationConfidence),
-                _buildQaMetricChip('Cocok Wilayah', model.addressMatchConfidence),
+                _buildQaMetricChip(
+                    'Validasi Field', model.fieldValidationConfidence),
+                _buildQaMetricChip(
+                    'Cocok Wilayah', model.addressMatchConfidence),
                 _buildQaMetricChip('Skor Gabungan', model.confidenceScore),
               ],
             ),
@@ -2542,6 +2532,9 @@ class _MainScreenState extends State<MainScreen>
       setState(() {
         _ktpImage = null;
         _ktpModel = null;
+        _ktpCropResult = null;
+        _ktpPipelineResult = null;
+        _ktpSelectedOrientationDeg = null;
         _isProcessingKtp = true;
       });
     } else if (documentType == 'sim') {
@@ -2620,7 +2613,7 @@ class _MainScreenState extends State<MainScreen>
         final matchingAssets = filteredAssets.where((path) {
           final lower = path.toLowerCase();
           if (documentType == 'ktp') {
-            return lower.contains('ktp') || lower.contains('3a1c67e8');
+            return lower.contains('ktp');
           } else {
             return lower.contains('passport');
           }
@@ -2705,19 +2698,21 @@ class _MainScreenState extends State<MainScreen>
     final originalFile = File(path);
 
     if (documentType == 'ktp') {
-      final cropped = await KtpExtractor.cropImageForKtp(originalFile);
-      final KtpModel model = await KtpExtractor.extractKtpWithZoomFallback(
-        primaryImage: cropped ?? originalFile,
-        originalImage: originalFile,
+      final pipelineResult = await KtpExtractor.extractKtpWithPipeline(
+        originalFile,
         options: const KtpValidationOptions(strictReadability: false),
+        collectDebugImages: true,
       );
-      _ktpImage = cropped ?? originalFile;
+      _ktpPipelineResult = pipelineResult;
+      _ktpCropResult = pipelineResult.cropResult;
+      _ktpSelectedOrientationDeg = pipelineResult.selectedOrientationDegrees;
+      _ktpImage = pipelineResult.ocrInputFile;
 
       if (_ktpImage != null) {
         _ktpPhoto = await KtpExtractor.cropKtpPhotoFile(_ktpImage!);
       }
 
-      _ktpModel = model;
+      _ktpModel = pipelineResult.ktpModel;
       _isProcessingKtp = false;
     } else if (documentType == 'sim') {
       _simImage = originalFile;

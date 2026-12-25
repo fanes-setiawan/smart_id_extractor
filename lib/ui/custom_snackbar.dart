@@ -20,7 +20,7 @@ void showCustomSnackBar(
   Color? backgroundColor,
 }) {
   final messenger = ScaffoldMessenger.of(context);
-  messenger.hideCurrentSnackBar();
+  messenger.clearSnackBars();
 
   messenger.showSnackBar(
     SnackBar(

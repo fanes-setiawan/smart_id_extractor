@@ -63,8 +63,8 @@ class KkExtractorHelper {
         (upper.contains('KELUARGA') && upper.contains('REPUBLIK INDONESIA'));
 
     if (options.requireHeader && !hasHeader) {
-      missingRequirements
-          .add("Foto yang Anda unggah bukan dokumen Kartu Keluarga (KK). Judul KARTU KELUARGA tidak ditemukan.");
+      missingRequirements.add(
+          "Foto yang Anda unggah bukan dokumen Kartu Keluarga (KK). Judul KARTU KELUARGA tidak ditemukan.");
     }
 
     // 2. Nomor KK Detection
@@ -294,8 +294,8 @@ class KkExtractorHelper {
     );
 
     // 1. Clean numeric tokens first (handles "3201 0101 0101 0001" or "3201010101010001").
-    for (final match
-        in RegExp(r'(?<!\d)(?:\d[\s\-]?){15}\d(?!\d)').allMatches(withoutLabels)) {
+    for (final match in RegExp(r'(?<!\d)(?:\d[\s\-]?){15}\d(?!\d)')
+        .allMatches(withoutLabels)) {
       final candidate = match.group(0)!.replaceAll(RegExp(r'[^0-9]'), '');
       if (candidate.length == 16 && _isValidKkPrefix(candidate)) {
         return candidate;

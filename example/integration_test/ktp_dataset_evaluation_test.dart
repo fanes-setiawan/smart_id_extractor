@@ -40,8 +40,7 @@ void main() {
 
     try {
       if (manifestB64.isNotEmpty) {
-        tempStageDir =
-            await Directory.systemTemp.createTemp('ktp_smoke_eval_');
+        tempStageDir = await Directory.systemTemp.createTemp('ktp_smoke_eval_');
         final imagesDir = Directory('${tempStageDir.path}/images');
         await imagesDir.create(recursive: true);
 
@@ -81,14 +80,11 @@ void main() {
       );
 
       expect(report.totalSamples, greaterThan(0));
-      expect(
-          File('${outputDir.path}/ktp_evaluation_report.json').existsSync(),
+      expect(File('${outputDir.path}/ktp_evaluation_report.json').existsSync(),
           isTrue);
-      expect(
-          File('${outputDir.path}/ktp_evaluation_summary.csv').existsSync(),
+      expect(File('${outputDir.path}/ktp_evaluation_summary.csv').existsSync(),
           isTrue);
-      expect(
-          File('${outputDir.path}/ktp_evaluation_samples.csv').existsSync(),
+      expect(File('${outputDir.path}/ktp_evaluation_samples.csv').existsSync(),
           isTrue);
 
       // Log ONLY anonymized reports (never raw PII)

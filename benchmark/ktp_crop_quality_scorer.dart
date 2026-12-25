@@ -82,7 +82,8 @@ class KtpCropQualityScorer {
     const double wAspect = 25.0;
     maxPossible += wAspect;
     final double aspect = decoded.width / decoded.height;
-    final double aspectError = (aspect - _id1AspectRatio).abs() / _id1AspectRatio;
+    final double aspectError =
+        (aspect - _id1AspectRatio).abs() / _id1AspectRatio;
     final double aspectRatioPts = (1.0 - (aspectError / 0.25)).clamp(0.0, 1.0);
     earned += wAspect * aspectRatioPts;
     if (aspectError > 0.15) {
@@ -99,10 +100,12 @@ class KtpCropQualityScorer {
       resPts = 1.0;
     } else if (decoded.width >= 640 && decoded.height >= 400) {
       resPts = 0.65;
-      reasons.add('Resolution ${decoded.width}x${decoded.height} is below optimal (960x600).');
+      reasons.add(
+          'Resolution ${decoded.width}x${decoded.height} is below optimal (960x600).');
     } else {
       resPts = 0.25;
-      reasons.add('Resolution ${decoded.width}x${decoded.height} is too low for reliable OCR.');
+      reasons.add(
+          'Resolution ${decoded.width}x${decoded.height} is too low for reliable OCR.');
     }
     earned += wRes * resPts;
 
@@ -117,10 +120,12 @@ class KtpCropQualityScorer {
         sharpPts = 1.0;
       } else if (blur.category == BlurCategory.slightlyBlurry) {
         sharpPts = 0.6;
-        reasons.add('Image sharpness is slightly blurry (VoL=${lapVar!.toStringAsFixed(1)}, provisional).');
+        reasons.add(
+            'Image sharpness is slightly blurry (VoL=${lapVar!.toStringAsFixed(1)}, provisional).');
       } else {
         sharpPts = 0.1;
-        reasons.add('Image is blurry (VoL=${lapVar!.toStringAsFixed(1)}, provisional).');
+        reasons.add(
+            'Image is blurry (VoL=${lapVar!.toStringAsFixed(1)}, provisional).');
       }
     }
     earned += wSharp * sharpPts;
@@ -149,15 +154,18 @@ class KtpCropQualityScorer {
         reasons.add('Card boundary completeness below 85%.');
       }
     } else {
-      reasons.add('Corner boundary completeness: unvalidated (no ground truth corners).');
+      reasons.add(
+          'Corner boundary completeness: unvalidated (no ground truth corners).');
     }
 
-    final int score = maxPossible > 0 ? ((earned / maxPossible) * 100).round() : 0;
+    final int score =
+        maxPossible > 0 ? ((earned / maxPossible) * 100).round() : 0;
     final CropQualityStatus status = score >= 80
         ? CropQualityStatus.excellent
         : (score >= 60 ? CropQualityStatus.acceptable : CropQualityStatus.poor);
-    final bool needsFallback =
-        status == CropQualityStatus.poor || retention < 0.70 || aspectError > 0.20;
+    final bool needsFallback = status == CropQualityStatus.poor ||
+        retention < 0.70 ||
+        aspectError > 0.20;
 
     return CropQualityScore(
       totalScore: score,

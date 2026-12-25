@@ -12,6 +12,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:smart_id_extractor/ktp_extractor.dart';
 import 'package:smart_id_extractor/utils/document_cropper.dart';
 import 'package:smart_id_extractor/utils/camera_lifecycle_coordinator.dart';
+import 'package:smart_id_extractor/utils/ktp_quality_diagnostics.dart';
 import 'package:smart_id_extractor/utils/utils.dart';
 import 'package:smart_id_extractor/utils/kk_extractor_helper.dart';
 import 'package:smart_id_extractor/utils/surat_sehat_extractor_helper.dart';
@@ -30,7 +31,7 @@ class SmartDocumentCameraScreen extends StatefulWidget {
   /// The document type to be scanned and validated.
   final SmartDocumentType documentType;
 
-  /// Custom screen header title. Defaults to [documentType.defaultTitle].
+  /// Custom screen header title. Defaults to `documentType.defaultTitle`.
   final String? headerTitle;
 
   /// Whether to show the top stepper progress header.
@@ -52,7 +53,7 @@ class SmartDocumentCameraScreen extends StatefulWidget {
   /// Whether to show the bottom "Kirim" / submit button. Defaults to true.
   final bool showSubmitButton;
 
-  /// Custom label for the bottom submit button. If omitted, uses [documentType.submitButtonLabel].
+  /// Custom label for the bottom submit button. If omitted, uses `documentType.submitButtonLabel`.
   final String? submitButtonLabel;
 
   /// Callback when user taps the bottom submit button.
@@ -151,6 +152,7 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
   bool _isInitializingCamera = false;
   bool _isProcessing = false;
   bool _isDisposed = false;
+  int _scanEpoch = 0;
   bool _cameraPermissionDenied = false;
   bool _cameraPermissionPermanentlyDenied = false;
   bool _cameraInitFailed = false;
@@ -391,9 +393,10 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
 
   Size _viewfinderSize() {
     final double cardWidth = 350.w;
-    final double cardHeight = widget.documentType == SmartDocumentType.suratSehat
-        ? (cardWidth / 1.15).clamp(260.0, 300.0).h
-        : (cardWidth / widget.documentType.aspectRatio);
+    final double cardHeight =
+        widget.documentType == SmartDocumentType.suratSehat
+            ? (cardWidth / 1.15).clamp(260.0, 300.0).h
+            : (cardWidth / widget.documentType.aspectRatio);
     return Size(cardWidth, cardHeight);
   }
 
@@ -404,10 +407,20 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
       return;
     }
 
+    final int scanId = ++_scanEpoch;
+    ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+
     try {
       setState(() {
         _isProcessing = true;
+        _latestResult = null;
       });
+
+      // Re-trigger focus before shutter for sharper close-up OCR
+      try {
+        await _controller!.setFocusMode(FocusMode.auto);
+        await _controller!.setFocusPoint(const Offset(0.5, 0.5));
+      } catch (_) {}
 
       final XFile xFile = await _controller!.takePicture();
       HapticFeedback.mediumImpact();
@@ -418,19 +431,23 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
         imageFile: rawFile,
         screenSize: vfSize,
         viewportRect: Rect.fromLTWH(0, 0, vfSize.width, vfSize.height),
-        bleedFraction: 0.02,
+        bleedFraction: 0.10,
       );
       final File imageFile = viewportCrop ?? rawFile;
 
-      if (mounted) {
+      if (mounted && scanId == _scanEpoch) {
         setState(() {
           _capturedImageFile = imageFile;
         });
       }
 
-      await _processImage(imageFile);
+      await _processImage(
+        imageFile,
+        originalImage: rawFile,
+        scanId: scanId,
+      );
     } catch (e) {
-      if (mounted) {
+      if (mounted && scanId == _scanEpoch) {
         setState(() {
           _isProcessing = false;
         });
@@ -440,6 +457,8 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
 
   Future<void> _pickFromGallery() async {
     if (_isProcessing) return;
+    ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+    int? scanId;
     try {
       final picker = ImagePicker();
       final picked = await picker.pickImage(
@@ -448,17 +467,19 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
       );
       if (picked == null) return;
 
+      scanId = ++_scanEpoch;
       final File imageFile = File(picked.path);
       if (mounted) {
         setState(() {
           _capturedImageFile = imageFile;
           _isProcessing = true;
+          _latestResult = null;
         });
       }
 
-      await _processImage(imageFile);
+      await _processImage(imageFile, scanId: scanId);
     } catch (e) {
-      if (mounted) {
+      if (mounted && (scanId == null || scanId == _scanEpoch)) {
         setState(() {
           _isProcessing = false;
         });
@@ -466,13 +487,22 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
     }
   }
 
-  Future<void> _processImage(File imageFile) async {
+  Future<void> _processImage(
+    File imageFile, {
+    File? originalImage,
+    int? scanId,
+  }) async {
+    final int activeScanId = scanId ?? _scanEpoch;
     try {
       SmartDocumentResult result;
 
       switch (widget.documentType) {
         case SmartDocumentType.ktp:
-          result = await _processKtp(imageFile);
+          result = await _processKtp(
+            imageFile,
+            originalImage: originalImage,
+            source: originalImage != null ? 'camera' : 'gallery',
+          );
           break;
         case SmartDocumentType.sim:
           result = await _processSim(imageFile);
@@ -485,7 +515,7 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
           break;
       }
 
-      if (!mounted || _isDisposed) return;
+      if (!mounted || _isDisposed || activeScanId != _scanEpoch) return;
 
       setState(() {
         _isProcessing = false;
@@ -506,7 +536,7 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
         _returnResult(result);
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && activeScanId == _scanEpoch) {
         setState(() {
           _isProcessing = false;
         });
@@ -514,25 +544,46 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
     }
   }
 
-  String? _validateKtpConstraints(KtpModel model) {
+  KtpReadabilityResult _validateKtpConstraints(KtpModel model) {
     return KtpExtractor.validateKtpReadability(
       model,
       options: widget.ktpOptions,
-    ).errorMessage;
+    );
   }
 
-  Future<SmartDocumentResult> _processKtp(File imageFile) async {
-    // 1. Crop KTP bounding box if found
-    final File? croppedFile = await KtpExtractor.cropImageForKtp(imageFile);
+  Future<SmartDocumentResult> _processKtp(
+    File imageFile, {
+    File? originalImage,
+    String source = 'camera',
+  }) async {
+    // 1. Unified card detection & perspective correction (returns null if already tight/unsure)
+    final KtpCropResult cropResult =
+        await KtpExtractor.detectAndCropKtp(imageFile);
+    final File? croppedFile = cropResult.croppedFile;
     final File finalImage = croppedFile ?? imageFile;
+    final File resolvedOriginal = originalImage ?? imageFile;
 
-    // 2. Extract KTP Model with automatic zoomed-band & contrast fallback
+    // 2. Extract KTP Model with automatic zoomed-band & original-image fallback
     final ktpModel = await KtpExtractor.extractKtpWithZoomFallback(
       primaryImage: finalImage,
-      originalImage: imageFile,
+      secondaryImage:
+          (croppedFile != null && imageFile.path != resolvedOriginal.path)
+              ? imageFile
+              : null,
+      originalImage: resolvedOriginal,
       options: widget.ktpOptions,
     );
-    final String? errorMessage = _validateKtpConstraints(ktpModel);
+    final qualityMetrics = await KtpQualityDiagnostics.inspectFile(finalImage);
+    final readability = _validateKtpConstraints(ktpModel);
+    KtpQualityDiagnostics.logFrameTelemetry(
+      source: source,
+      imageMetrics: qualityMetrics,
+      cropResult: cropResult,
+      model: ktpModel,
+      readability: readability,
+      options: widget.ktpOptions,
+    );
+    final String? errorMessage = readability.errorMessage;
 
     // 3. Extract Pasfoto
     final File? photoFile = await KtpExtractor.cropKtpPhotoFile(finalImage);
@@ -1036,123 +1087,122 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                    // 1. Top Header Bar: Back Chevron + Title
-                    _buildTopBar(),
+                // 1. Top Header Bar: Back Chevron + Title
+                _buildTopBar(),
 
-                    // 2. Stepper Header ("TAHAPAN BERKAS", 3 Bars, 3 Steps)
-                    if (widget.showStepper)
-                      SmartDocumentStepperHeader(
-                        activeType: widget.documentType,
-                        currentStep: widget.currentStep,
-                        completedSteps: widget.completedSteps,
-                        onStepTapped: widget.onStepTapped,
-                        includeSimStep: widget.includeSimStep,
-                      ),
+                // 2. Stepper Header ("TAHAPAN BERKAS", 3 Bars, 3 Steps)
+                if (widget.showStepper)
+                  SmartDocumentStepperHeader(
+                    activeType: widget.documentType,
+                    currentStep: widget.currentStep,
+                    completedSteps: widget.completedSteps,
+                    onStepTapped: widget.onStepTapped,
+                    includeSimStep: widget.includeSimStep,
+                  ),
 
-                    // Scrollable middle section: Viewfinder & Panduan
-                    Expanded(
-                      child: SingleChildScrollView(
-                        physics: const ClampingScrollPhysics(),
-                        padding: EdgeInsets.symmetric(vertical: 4.h),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            SizedBox(height: 4.h),
-                            // 3. Viewfinder Container (Camera Preview + Watermark Overlay)
-                            _buildViewfinder(),
+                // Scrollable middle section: Viewfinder & Panduan
+                Expanded(
+                  child: SingleChildScrollView(
+                    physics: const ClampingScrollPhysics(),
+                    padding: EdgeInsets.symmetric(vertical: 4.h),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(height: 4.h),
+                        // 3. Viewfinder Container (Camera Preview + Watermark Overlay)
+                        _buildViewfinder(),
 
-                            SizedBox(height: 10.h),
+                        SizedBox(height: 10.h),
 
-                            // 4. Panduan Pemindaian Card (dengan "Lanjutkan membaca...")
-                            _buildGuidanceCard(),
+                        // 4. Panduan Pemindaian Card (dengan "Lanjutkan membaca...")
+                        _buildGuidanceCard(),
 
-                            SizedBox(height: 8.h),
-                          ],
-                        ),
-                      ),
+                        SizedBox(height: 8.h),
+                      ],
                     ),
-
-                    // 5. Fixed Bottom Section: Shutter Row & Optional Submit Button
-                    Container(
-                      padding: EdgeInsets.only(top: 6.h, bottom: 10.h),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF9F9FF),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF002245).withOpacity(0.04),
-                            blurRadius: 10.r,
-                            offset: Offset(0, -3.h),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _buildShutterRow(),
-                          if (widget.showSubmitButton &&
-                              _capturedImageFile != null &&
-                              _latestResult != null &&
-                              !_latestResult!.isValid &&
-                              (_latestResult!.errorMessage ?? '')
-                                  .isNotEmpty) ...[
-                            SizedBox(height: 8.h),
-                            _buildValidationErrorBanner(
-                                _latestResult!.errorMessage!),
-                          ],
-                          // Tombol kirim hanya muncul jika dokumen sudah diambil/dipilih
-                          if (widget.showSubmitButton &&
-                              _capturedImageFile != null) ...[
-                            SizedBox(height: 10.h),
-                            _buildSubmitButton(),
-                          ],
-                          // Tombol Lewati (opsional, misal untuk SIM jika user tidak memiliki SIM)
-                          if (widget.showSkipButton) ...[
-                            SizedBox(height: 8.h),
-                            _buildSkipButton(),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
 
-              // 7. Processing Overlay Spinner (Simpel: Circle loading dibungkus container)
-              if (_isProcessing)
+                // 5. Fixed Bottom Section: Shutter Row & Optional Submit Button
                 Container(
-                  color: Colors.black.withOpacity(0.35),
-                  child: Center(
-                    child: Container(
-                      width: 68.r,
-                      height: 68.r,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16.r),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.12),
-                            blurRadius: 16.r,
-                            offset: Offset(0, 4.h),
-                          ),
-                        ],
+                  padding: EdgeInsets.only(top: 6.h, bottom: 10.h),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF9F9FF),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF002245).withOpacity(0.04),
+                        blurRadius: 10.r,
+                        offset: Offset(0, -3.h),
                       ),
-                      child: Center(
-                        child: SizedBox(
-                          width: 32.r,
-                          height: 32.r,
-                          child: CircularProgressIndicator(
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                                widget.accentColor),
-                            strokeWidth: 3.2,
-                          ),
-                        ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildShutterRow(),
+                      if (widget.showSubmitButton &&
+                          _capturedImageFile != null &&
+                          _latestResult != null &&
+                          !_latestResult!.isValid &&
+                          (_latestResult!.errorMessage ?? '').isNotEmpty) ...[
+                        SizedBox(height: 8.h),
+                        _buildValidationErrorBanner(
+                            _latestResult!.errorMessage!),
+                      ],
+                      // Tombol kirim hanya muncul jika dokumen sudah diambil/dipilih
+                      if (widget.showSubmitButton &&
+                          _capturedImageFile != null) ...[
+                        SizedBox(height: 10.h),
+                        _buildSubmitButton(),
+                      ],
+                      // Tombol Lewati (opsional, misal untuk SIM jika user tidak memiliki SIM)
+                      if (widget.showSkipButton) ...[
+                        SizedBox(height: 8.h),
+                        _buildSkipButton(),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // 7. Processing Overlay Spinner (Simpel: Circle loading dibungkus container)
+          if (_isProcessing)
+            Container(
+              color: Colors.black.withOpacity(0.35),
+              child: Center(
+                child: Container(
+                  width: 68.r,
+                  height: 68.r,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16.r),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.12),
+                        blurRadius: 16.r,
+                        offset: Offset(0, 4.h),
+                      ),
+                    ],
+                  ),
+                  child: Center(
+                    child: SizedBox(
+                      width: 32.r,
+                      height: 32.r,
+                      child: CircularProgressIndicator(
+                        valueColor:
+                            AlwaysStoppedAnimation<Color>(widget.accentColor),
+                        strokeWidth: 3.2,
                       ),
                     ),
                   ),
                 ),
-            ],
-          ),
-        );
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   Widget _buildTopBar() {
@@ -1710,7 +1760,9 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
             mainAxisSize: MainAxisSize.min,
             children: [
               GestureDetector(
-                onTap: _capturedImageFile != null ? _retakePhoto : _captureFromCamera,
+                onTap: _capturedImageFile != null
+                    ? _retakePhoto
+                    : _captureFromCamera,
                 child: Container(
                   width: 74.r,
                   height: 74.r,
@@ -1756,7 +1808,9 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
               ),
               SizedBox(height: 6.h),
               Text(
-                _capturedImageFile != null ? 'Ulangi' : widget.documentType.shutterLabel,
+                _capturedImageFile != null
+                    ? 'Ulangi'
+                    : widget.documentType.shutterLabel,
                 style: TextStyle(
                   fontFamily: 'Plus Jakarta Sans',
                   color: const Color(0xFF0B3866),

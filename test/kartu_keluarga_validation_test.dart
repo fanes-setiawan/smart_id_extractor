@@ -53,7 +53,8 @@ A1234567<3IDN0301148M31013143403071401030001
 ''';
 
   group('Kartu Keluarga Validation Tests', () {
-    test('Validates authentic Kartu Keluarga with default options successfully', () {
+    test('Validates authentic Kartu Keluarga with default options successfully',
+        () {
       final result =
           KtpExtractor.validateKartuKeluargaFromText(sampleValidKkText);
 
@@ -88,7 +89,8 @@ A1234567<3IDN0301148M31013143403071401030001
       );
     });
 
-    test('Fails validation when Nomor KK is missing and requireNomorKk is true', () {
+    test('Fails validation when Nomor KK is missing and requireNomorKk is true',
+        () {
       const textWithoutKkNumber = '''
 REPUBLIK INDONESIA
 KARTU KELUARGA
@@ -108,7 +110,8 @@ Kecamatan : CIBINONG
       expect(result.hasNomorKk, isFalse);
       expect(result.nomorKk, isNull);
       expect(
-        result.missingRequirements.any((m) => m.contains('Nomor Kartu Keluarga')),
+        result.missingRequirements
+            .any((m) => m.contains('Nomor Kartu Keluarga')),
         isTrue,
       );
     });
@@ -161,8 +164,7 @@ Desa/Kelurahan : SUKAMAJU
     });
 
     test('Rejects KTP document as Kartu Keluarga', () {
-      final result =
-          KtpExtractor.validateKartuKeluargaFromText(sampleKtpText);
+      final result = KtpExtractor.validateKartuKeluargaFromText(sampleKtpText);
 
       expect(result.isValid, isFalse);
       expect(result.hasHeader, isFalse);
@@ -213,8 +215,11 @@ Desa/Kelurahan : SUKAMAJU
       expect(model.provinsi, equals('JAWA BARAT'));
     });
 
-    test('DocumentCropper excludes surrounding browser and keyboard noise for KK', () {
-      TextLine mk(String text, double left, double top, double right, double bottom) {
+    test(
+        'DocumentCropper excludes surrounding browser and keyboard noise for KK',
+        () {
+      TextLine mk(
+          String text, double left, double top, double right, double bottom) {
         return TextLine(
           text: text,
           elements: const [],
@@ -233,8 +238,10 @@ Desa/Kelurahan : SUKAMAJU
 
       final lines = [
         mk('Edit View History Bookmarks', 40, 20, 900, 50),
-        mk('https://disdukcapil.bulelengkab.go.id/apa-itu-kartu-keluarga-kk', 40, 60, 920, 90),
-        mk('Dinas Kependudukan dan Pencatatan Sipil Beranda Profil', 40, 110, 940, 150),
+        mk('https://disdukcapil.bulelengkab.go.id/apa-itu-kartu-keluarga-kk',
+            40, 60, 920, 90),
+        mk('Dinas Kependudukan dan Pencatatan Sipil Beranda Profil', 40, 110,
+            940, 150),
         mk('KARTU KELUARGA', 340, 240, 660, 275),
         mk('No. 3272071604130001', 360, 280, 640, 305),
         mk('Nama Kepala Keluarga : ANDRIANTO', 80, 320, 420, 340),
@@ -299,7 +306,8 @@ Desa/Kelurahan : SUKAMAJU
       expect(result.missingRequirements, isEmpty);
     });
 
-    test('Fails when Nomor KK on document differs from registered Nomor KK', () {
+    test('Fails when Nomor KK on document differs from registered Nomor KK',
+        () {
       final result = KtpExtractor.validateKartuKeluargaFromText(
         sampleValidKkText,
         options: const KartuKeluargaValidationOptions(
@@ -311,7 +319,8 @@ Desa/Kelurahan : SUKAMAJU
 
       expect(result.isValid, isFalse);
       expect(result.isNomorKkMatch, isFalse);
-      expect(result.missingRequirements.any((m) => m.contains('Nomor KK')), isTrue);
+      expect(result.missingRequirements.any((m) => m.contains('Nomor KK')),
+          isTrue);
     });
 
     test('Fails when NIK from KTP is not listed in the KK', () {
@@ -330,7 +339,9 @@ Desa/Kelurahan : SUKAMAJU
       expect(result.isNamePresent, isTrue);
     });
 
-    test('Fails when Nama matches no contiguous row even if parts appear in different rows', () {
+    test(
+        'Fails when Nama matches no contiguous row even if parts appear in different rows',
+        () {
       const multiRowText = '''
 REPUBLIK INDONESIA
 KARTU KELUARGA
@@ -354,7 +365,9 @@ RT/RW : 001/002
       expect(result.isNamePresent, isFalse);
     });
 
-    test('Handles column-separated OCR text, wrapped names, and -NO surnames safely', () {
+    test(
+        'Handles column-separated OCR text, wrapped names, and -NO surnames safely',
+        () {
       const columnSeparatedKk = '''
 REPUBLIK INDONESIA
 KARTU KELUARGA
@@ -388,7 +401,9 @@ NIK
       expect(result.isNamePresent, isTrue);
     });
 
-    test('Rescues faint OCR NIK digit lookalikes (O->0, l/I->1) and name titles/abbreviations when NIK matches', () {
+    test(
+        'Rescues faint OCR NIK digit lookalikes (O->0, l/I->1) and name titles/abbreviations when NIK matches',
+        () {
       const fadedAndAbbreviatedKk = '''
 REPUBLIK INDONESIA
 KARTU KELUARGA
@@ -424,7 +439,9 @@ RT/RW : 003/005
       expect(result2.isNamePresent, isTrue);
     });
 
-    test('Still rejects unrelated name even when NIK matches and abbreviation mode is active', () {
+    test(
+        'Still rejects unrelated name even when NIK matches and abbreviation mode is active',
+        () {
       final result = KtpExtractor.validateKartuKeluargaFromText(
         sampleValidKkText,
         options: const KartuKeluargaValidationOptions(
@@ -439,7 +456,9 @@ RT/RW : 003/005
       expect(result.isNamePresent, isFalse);
     });
 
-    test('Rescues 1-digit JPEG blur in NIK prefix only when Nomor KK & strict Name both match', () {
+    test(
+        'Rescues 1-digit JPEG blur in NIK prefix only when Nomor KK & strict Name both match',
+        () {
       const blurredTableKk = '''
 REPUBLIK INDONESIA
 KARTU KELUARGA

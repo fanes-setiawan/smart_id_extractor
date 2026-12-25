@@ -10,7 +10,8 @@ String? normalizeDigits16(String? raw) {
   return digits.length == 16 ? digits : null;
 }
 
-String? _extractNormalized16(String candidate, {required bool normalizeLookalikes}) {
+String? _extractNormalized16(String candidate,
+    {required bool normalizeLookalikes}) {
   if (!normalizeLookalikes) {
     return normalizeDigits16(candidate);
   }
@@ -112,10 +113,8 @@ bool containsExactDigits16InDocument(
       // Check individual whitespace-separated tokens and small consecutive
       // token windows (for spaced/hyphenated NIKs like "32O1 0112 10O8 000l")
       // without letting preceding text words consume leading digits.
-      final rawTokens = line
-          .split(RegExp(r'[\s.\-:]+'))
-          .where((t) => t.isNotEmpty)
-          .toList();
+      final rawTokens =
+          line.split(RegExp(r'[\s.\-:]+')).where((t) => t.isNotEmpty).toList();
       for (int start = 0; start < rawTokens.length; start++) {
         final buf = StringBuffer();
         for (int end = start;
@@ -125,7 +124,8 @@ bool containsExactDigits16InDocument(
           final combined = buf.toString();
           if (combined.length > 16) break;
           if (combined.length == 16) {
-            final val = _extractNormalized16(combined, normalizeLookalikes: true);
+            final val =
+                _extractNormalized16(combined, normalizeLookalikes: true);
             if (val != null && matchesCandidate(val)) {
               return true;
             }
@@ -173,7 +173,8 @@ int _levenshtein(String a, String b) {
       final del = prev[j + 1] + 1;
       final ins = curr[j] + 1;
       final sub = prev[j] + cost;
-      curr[j + 1] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+      curr[j + 1] =
+          del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
     }
     final tmp = prev;
     prev = curr;
@@ -274,9 +275,13 @@ bool _wordMatchesAbbreviation(String expected, String candidate) {
   // Common Indonesian prefix abbreviations (e.g. M / MOH / MOCH <-> MUHAMMAD / MOHAMMAD)
   const muhGroup = {'M', 'MUH', 'MOH', 'MOCH'};
   if ((muhGroup.contains(e) &&
-          (c.startsWith('MUH') || c.startsWith('MOH') || c.startsWith('MOC'))) ||
+          (c.startsWith('MUH') ||
+              c.startsWith('MOH') ||
+              c.startsWith('MOC'))) ||
       (muhGroup.contains(c) &&
-          (e.startsWith('MUH') || e.startsWith('MOH') || e.startsWith('MOC')))) {
+          (e.startsWith('MUH') ||
+              e.startsWith('MOH') ||
+              e.startsWith('MOC')))) {
     return true;
   }
 

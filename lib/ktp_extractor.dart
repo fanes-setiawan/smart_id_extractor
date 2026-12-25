@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_object_detection/google_mlkit_object_detection.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:image/image.dart' as img;
 import 'package:string_similarity/string_similarity.dart';
 import 'utils/ext.dart';
 import 'utils/ktp_region_data.dart';
@@ -13,6 +14,7 @@ import 'utils/utils.dart';
 
 import 'models/kartu_keluarga_model.dart';
 import 'models/kartu_keluarga_validation.dart';
+import 'models/ktp_crop_result.dart';
 import 'models/ktp_model.dart';
 import 'models/ktp_validation.dart';
 import 'models/passport_model.dart';
@@ -23,12 +25,14 @@ import 'models/surat_sehat_validation.dart';
 import 'utils/document_cropper.dart';
 import 'utils/document_identity_matcher.dart';
 import 'utils/kk_extractor_helper.dart';
+import 'utils/ktp_visual_detector.dart';
 import 'utils/sim_extractor_helper.dart';
 import 'utils/surat_sehat_extractor_helper.dart';
 
 export 'models/kartu_keluarga_model.dart';
 export 'models/kartu_keluarga_validation.dart';
 export 'models/ktp_camera_result.dart';
+export 'models/ktp_crop_result.dart';
 export 'models/ktp_model.dart';
 export 'models/ktp_validation.dart';
 export 'models/passport_model.dart';
@@ -80,332 +84,580 @@ class KtpExtractor {
 
   /// Crops the KTP area from the provided image.
   ///
-  /// Uses high-precision text-guided ID-1 boundary detection for a neat, snug crop
-  /// around the physical KTP card, with fallback to TensorFlow Lite object detection.
+  /// Uses 360° text-guided orientation normalization, ID-1 card boundary estimation,
+  /// and validated 4-corner perspective correction, with TFLite object detection fallback.
+  ///
+  /// Returns `null` when [imageFile] is already cleanly cropped or no confident card
+  /// boundary is detected, keeping the original image intact for OCR.
   ///
   /// [imageFile]: The image file containing the KTP.
-  static Future<File?> cropImageForKtp(File imageFile) async {
-    // 1. High-precision text-guided card boundary detection
+  /// OCR-free Stage 1 (`DETECT -> CROP`): detects the physical KTP quad purely
+  /// from visual boundaries (and TFLite card detector fallback), normalizes EXIF
+  /// and `0°/90°/180°/270°` geometry into ID-1 landscape (`1.5858:1`) with safe
+  /// padding, and returns an inspectable [KtpCropResult] *before* running OCR.
+  static Future<KtpCropResult> detectAndCropKtp(
+    File imageFile, {
+    bool saveNormalizedDebugFile = false,
+  }) async {
+    final KtpCropResult visual = await KtpVisualDetector.detectAndCrop(
+      imageFile,
+      saveNormalizedDebugFile: saveNormalizedDebugFile,
+    );
+    if (visual.detected || visual.isAlreadyTightlyCropped) {
+      return visual;
+    }
+
+    // 2. Fallback to OCR-free TFLite Object Detection (accept only plausible ID-1 bounds)
+    final Stopwatch tfliteSw = Stopwatch()..start();
     try {
-      final RecognizedText recognizedText = await recognizeFile(imageFile);
+      final modelPath = await getAssetPath(
+          'packages/smart_id_extractor/assets/custom_models/object_labeler.tflite');
 
-      const List<String> ktpKeywords = [
-        'PROVINSI',
-        'KABUPATEN',
-        'KOTA',
-        'NIK',
-        'AGAMA',
-        'STATUS',
-        'PERKAWINAN',
-        'DARAH',
-        'INDONESIA',
-        'TEMPAT',
-        'LAHIR',
-        'ALAMAT',
-        'ISLAM',
-        'KRISTEN',
-        'KATHOLIK',
-        'HINDU',
-        'BUDDHA',
-        'PEKERJAAN',
-        'BERLAKU',
-      ];
+      final options = LocalObjectDetectorOptions(
+        mode: DetectionMode.single,
+        modelPath: modelPath,
+        classifyObjects: true,
+        multipleObjects: true,
+      );
 
-      final String fullText = recognizedText.text.toUpperCase();
-      int matchedKeywords = 0;
-      for (final kw in ktpKeywords) {
-        if (fullText.contains(kw)) matchedKeywords++;
-      }
+      final ObjectDetector detector = ObjectDetector(options: options);
+      try {
+        final InputImage inputImage = InputImage.fromFile(imageFile);
+        final result = await detector.processImage(inputImage);
 
-      bool hasNik = false;
-      for (final block in recognizedText.blocks) {
-        for (final line in block.lines) {
-          final digits = line.text.filterNumbersOnly();
-          if (digits.length == 16) {
-            hasNik = true;
+        for (final object in result) {
+          if (kDebugMode) {
+            print('Object found: ${object.labels.map((e) => e.text)}');
+          }
+          if (object.labels.firstOrNull?.text == "Driver's license") {
+            final box = object.boundingBox;
+            final double bw = box.width;
+            final double bh = box.height;
+            final double ratio = bh > 0 ? bw / bh : 0.0;
+            final bool isLandscapeCard =
+                bw >= 240 && bh >= 150 && ratio >= 1.20 && ratio <= 2.05;
+            final bool isPortraitCard = bh >= 240 &&
+                bw >= 150 &&
+                ratio >= (1.0 / 2.05) &&
+                ratio <= (1.0 / 1.20);
+            if (isLandscapeCard || isPortraitCard) {
+              File? imageCropped =
+                  await cropImage(File(inputImage.filePath!), object);
+              int orientDeg = 0;
+              if (imageCropped != null && isPortraitCard) {
+                final rotated =
+                    await DocumentCropper.createRotatedCopy(imageCropped, 90);
+                if (rotated != null) {
+                  try {
+                    if (await imageCropped.exists()) {
+                      await imageCropped.delete();
+                    }
+                  } catch (_) {}
+                  imageCropped = rotated;
+                  orientDeg = 90;
+                }
+              }
+              if (imageCropped != null) {
+                tfliteSw.stop();
+                int? cw;
+                int? ch;
+                if (saveNormalizedDebugFile) {
+                  final decoded =
+                      await img.decodeImageFile(imageCropped.absolute.path);
+                  cw = decoded?.width;
+                  ch = decoded?.height;
+                }
+                return KtpCropResult(
+                  detected: true,
+                  croppedFile: imageCropped,
+                  inputFile: imageFile,
+                  orientationDegrees: orientDeg,
+                  confidence: 0.72,
+                  method: 'tflite_object_labeler',
+                  statusMessage:
+                      'KTP ditemukan melalui fallback detektor objek.',
+                  normalizedFile: visual.normalizedFile,
+                  sourceWidth: visual.sourceWidth,
+                  sourceHeight: visual.sourceHeight,
+                  croppedWidth: cw,
+                  croppedHeight: ch,
+                  cropDurationMs:
+                      visual.cropDurationMs + tfliteSw.elapsedMilliseconds,
+                );
+              }
+            }
             break;
           }
         }
-        if (hasNik) break;
-      }
-
-      if (!hasNik) {
-        final reg16 = RegExp(r'\b\d{16}\b');
-        if (reg16.hasMatch(fullText.replaceAll(' ', ''))) {
-          hasNik = true;
-        }
-      }
-
-      if (hasNik || (matchedKeywords >= 2 && fullText.length >= 20)) {
-        // 1. Calculate skew/tilt angle of the KTP card from text line orientations
-        final List<double> angles = [];
-        for (final block in recognizedText.blocks) {
-          for (final line in block.lines) {
-            if (line.cornerPoints.length >= 2) {
-              final p0 = line.cornerPoints[0];
-              final p1 = line.cornerPoints[1];
-              final dx = (p1.x - p0.x).toDouble();
-              final dy = (p1.y - p0.y).toDouble();
-              if (dx.abs() >= 25) {
-                final a = atan2(dy, dx) * 180.0 / pi;
-                if (a.abs() <= 35.0) {
-                  angles.add(a);
-                }
-              }
-            }
-          }
-        }
-
-        double tiltAngle = 0.0;
-        if (angles.isNotEmpty) {
-          angles.sort();
-          tiltAngle = angles[angles.length ~/ 2];
-        }
-
-        final double rad = tiltAngle * pi / 180.0;
-        final double cosT = cos(rad);
-        final double sinT = sin(rad);
-
-        // 2. Locate the primary KTP front card anchor (NIK or primary identity keywords)
-        // This ensures that if the image contains both front and back cards, or multiple documents,
-        // we only crop the FRONT card containing NIK and profile photo.
-        TextLine? nikLine;
-        double? nikV;
-        double? nikU;
-        double nikHeight = 0.0;
-
-        for (final block in recognizedText.blocks) {
-          for (final line in block.lines) {
-            final lineDigits = line.text.filterNumbersOnly();
-            final upperLine = line.text.toUpperCase();
-            if (lineDigits.length == 16 || upperLine.contains('NIK')) {
-              nikLine = line;
-              final r = line.boundingBox;
-              nikU =
-                  (r.left + r.width / 2) * cosT + (r.top + r.height / 2) * sinT;
-              nikV = -(r.left + r.width / 2) * sinT +
-                  (r.top + r.height / 2) * cosT;
-              nikHeight = max(r.height.toDouble(), 15.0);
-              break;
-            }
-          }
-          if (nikLine != null) break;
-        }
-
-        // Dynamic scale factor derived from NIK line height:
-        // In standard KTP, NIK line height is ~5.5% - 7.5% of card height.
-        // Therefore, estimated card height ≈ nikHeight * 15.
-        // Header is at most ~5.5 * nikHeight above NIK.
-        // Footer is at most ~12.0 * nikHeight below NIK.
-        // Right margin is at most ~20.0 * nikHeight from NIK center.
-        final double maxAboveNik = nikHeight > 0 ? nikHeight * 6.5 : 800.0;
-        final double maxBelowNik = nikHeight > 0 ? nikHeight * 14.0 : 1600.0;
-        final double maxHorizNik = nikHeight > 0 ? nikHeight * 22.0 : 2500.0;
-
-        // 3. Project relevant front-card text into the card's rotated frame (u, v)
-        // u = along text line (width), v = perpendicular to text line (height)
-        double minU = double.infinity;
-        double maxU = double.negativeInfinity;
-        double minV = double.infinity;
-        double maxV = double.negativeInfinity;
-
-        void updateUV(double x, double y) {
-          final double u = x * cosT + y * sinT;
-          final double v = -x * sinT + y * cosT;
-          if (u < minU) minU = u;
-          if (u > maxU) maxU = u;
-          if (v < minV) minV = v;
-          if (v > maxV) maxV = v;
-        }
-
-        // Front-card specific keywords (exclude back card texts like "KARTU TANDA PENDUDUK")
-        const List<String> frontCardExclusiveKeywords = [
-          'NIK',
-          'PROVINSI',
-          'KABUPATEN',
-          'KOTA',
-          'AGAMA',
-          'STATUS',
-          'PERKAWINAN',
-          'TEMPAT',
-          'LAHIR',
-          'ALAMAT',
-          'ISLAM',
-          'KRISTEN',
-          'KATHOLIK',
-          'HINDU',
-          'BUDDHA',
-          'PEKERJAAN',
-          'BERLAKU',
-          'SEUMUR',
-        ];
-
-        for (final block in recognizedText.blocks) {
-          final blockText = block.text.toUpperCase();
-
-          // Reject blocks from back card
-          if (blockText.contains('KARTU TANDA PENDUDUK') &&
-              !blockText.contains('NIK')) {
-            continue;
-          }
-
-          // If NIK anchor was detected, enforce dynamic vertical and horizontal proximity
-          if (nikV != null && nikU != null) {
-            final r = block.boundingBox;
-            final double cv =
-                -(r.left + r.width / 2) * sinT + (r.top + r.height / 2) * cosT;
-            final double cu =
-                (r.left + r.width / 2) * cosT + (r.top + r.height / 2) * sinT;
-            final double vDiff = cv - nikV;
-            if (vDiff < -maxAboveNik || vDiff > maxBelowNik) {
-              continue;
-            }
-            if ((cu - nikU).abs() > maxHorizNik) {
-              continue;
-            }
-          }
-
-          bool isRelevant = false;
-          for (final kw in frontCardExclusiveKeywords) {
-            if (blockText.contains(kw)) {
-              isRelevant = true;
-              break;
-            }
-          }
-          if (!isRelevant) {
-            for (final line in block.lines) {
-              if (line.text.filterNumbersOnly().length >= 8) {
-                isRelevant = true;
-                break;
-              }
-            }
-          }
-
-          if (isRelevant) {
-            for (final line in block.lines) {
-              if (line.cornerPoints.isNotEmpty) {
-                for (final p in line.cornerPoints) {
-                  updateUV(p.x.toDouble(), p.y.toDouble());
-                }
-              } else {
-                final r = line.boundingBox;
-                updateUV(r.left, r.top);
-                updateUV(r.right, r.top);
-                updateUV(r.right, r.bottom);
-                updateUV(r.left, r.bottom);
-              }
-            }
-          }
-        }
-
-        if (minU < maxU && minV < maxV) {
-          // Include nearby text (e.g. signature, date) strictly within the single front card area in (u, v) space
-          final double marginV = nikHeight > 0 ? nikHeight * 2.0 : 40.0;
-          final double marginURight = nikHeight > 0 ? nikHeight * 12.0 : 300.0;
-
-          for (final block in recognizedText.blocks) {
-            final blockText = block.text.toUpperCase();
-            if (blockText.contains('KARTU TANDA PENDUDUK') &&
-                !blockText.contains('NIK')) {
-              continue;
-            }
-
-            final r = block.boundingBox;
-            final double cu =
-                (r.left + r.width / 2) * cosT + (r.top + r.height / 2) * sinT;
-            final double cv =
-                -(r.left + r.width / 2) * sinT + (r.top + r.height / 2) * cosT;
-            if (cv >= minV - marginV &&
-                cv <= maxV + marginV &&
-                cu >= minU - marginV &&
-                cu <= maxU + marginURight) {
-              for (final line in block.lines) {
-                if (line.cornerPoints.isNotEmpty) {
-                  for (final p in line.cornerPoints) {
-                    updateUV(p.x.toDouble(), p.y.toDouble());
-                  }
-                }
-              }
-            }
-          }
-
-          final double textHeight = maxV - minV;
-          if (textHeight >= 35) {
-            // Standard ID-1 KTP card: text spans ~84.7% of card height
-            double cardHeight = textHeight * 1.186;
-            double cardWidth = cardHeight * 1.5858;
-            final double cardULeft = minU - (cardWidth * 0.047);
-            final double cardVTop = minV - (textHeight * 0.077);
-
-            // If signature/photo text on the right extends further within front card, accommodate it
-            if (maxU > cardULeft + (cardWidth * 0.94)) {
-              final double extendedWidth = (maxU - cardULeft) / 0.95;
-              // Guard against abnormal ballooning
-              if (extendedWidth <= cardWidth * 1.25) {
-                cardWidth = extendedWidth;
-                cardHeight = cardWidth / 1.5858;
-              }
-            }
-
-            final double cardUCenter = cardULeft + (cardWidth / 2.0);
-            final double cardVCenter = cardVTop + (cardHeight / 2.0);
-
-            // Back-project card center into original image coordinates (x, y)
-            final double cardCenterX = cardUCenter * cosT - cardVCenter * sinT;
-            final double cardCenterY = cardUCenter * sinT + cardVCenter * cosT;
-
-            final tightCrop = await cropAndDeskewImage(
-              imageFile,
-              Rect.fromCenter(
-                center: Offset(cardCenterX, cardCenterY),
-                width: cardWidth,
-                height: cardHeight,
-              ),
-              angleDegrees: tiltAngle,
-            );
-            if (tightCrop != null) {
-              return tightCrop;
-            }
-          }
-        }
+      } finally {
+        await detector.close();
       }
     } catch (e) {
       if (kDebugMode) {
-        print('Text-guided card detection error, fallback to TFLite: $e');
+        print('TFLite card fallback error, keeping original image: $e');
       }
     }
 
-    // 2. Fallback to TFLite Object Detection
-    final modelPath = await getAssetPath(
-        'packages/smart_id_extractor/assets/custom_models/object_labeler.tflite');
+    return visual;
+  }
 
-    final options = LocalObjectDetectorOptions(
-      mode: DetectionMode.single,
-      modelPath: modelPath,
-      classifyObjects: true,
-      multipleObjects: true,
-    );
+  /// Crops and perspective-corrects the KTP card inside [imageFile] using
+  /// OCR-free `DETECT -> CROP`. Returns `null` when [imageFile] is already a
+  /// tight ID-1 crop or when no confident card bounds are detected (keeping
+  /// [imageFile] as fallback).
+  static Future<File?> cropImageForKtp(File imageFile) async {
+    final KtpCropResult cropResult = await detectAndCropKtp(imageFile);
+    return cropResult.croppedFile;
+  }
 
-    final ObjectDetector detector = ObjectDetector(options: options);
-    final InputImage inputImage = InputImage.fromFile(imageFile);
-    final result = await detector.processImage(inputImage);
-
-    File? imageCropped;
-
-    // Iterate over detected objects to find the KTP.
-    for (final object in result) {
-      if (kDebugMode) {
-        print('Object found: ${object.labels.map((e) => e.text)}');
+  /// Estimates full `[-180, 180]` card tilt/rotation angle using circular mean
+  /// + inlier median so upright (`0°`), tilted (`±15°`), sideways (`±90°`), and
+  /// upside-down (`180°`) KTP captures are all normalized cleanly.
+  static double _estimateKtpTiltDegrees(RecognizedText recognizedText) {
+    final List<double> anglesRad = [];
+    for (final block in recognizedText.blocks) {
+      for (final line in block.lines) {
+        if (line.cornerPoints.length < 2) continue;
+        final p0 = line.cornerPoints[0];
+        final p1 = line.cornerPoints[1];
+        final dx = (p1.x - p0.x).toDouble();
+        final dy = (p1.y - p0.y).toDouble();
+        if (sqrt(dx * dx + dy * dy) < 20.0) continue;
+        anglesRad.add(atan2(dy, dx));
       }
-      if (object.labels.firstOrNull?.text == "Driver's license") {
-        // Crop the image to the detected KTP area.
-        imageCropped = await cropImage(File(inputImage.filePath!), object);
+    }
+    if (anglesRad.isEmpty) return 0.0;
+
+    double sumCos = 0.0;
+    double sumSin = 0.0;
+    for (final a in anglesRad) {
+      sumCos += cos(a);
+      sumSin += sin(a);
+    }
+    final double domRad = atan2(sumSin, sumCos);
+    final List<double> inliersDeg = [];
+    for (final a in anglesRad) {
+      double diffDeg = (a - domRad) * 180.0 / pi;
+      while (diffDeg > 180.0) {
+        diffDeg -= 360.0;
+      }
+      while (diffDeg < -180.0) {
+        diffDeg += 360.0;
+      }
+      if (diffDeg.abs() <= 35.0) {
+        inliersDeg.add((domRad * 180.0 / pi) + diffDeg);
+      }
+    }
+    if (inliersDeg.isEmpty) {
+      return domRad * 180.0 / pi;
+    }
+    inliersDeg.sort();
+    double med = inliersDeg[inliersDeg.length ~/ 2];
+    while (med > 180.0) {
+      med -= 360.0;
+    }
+    while (med <= -180.0) {
+      med += 360.0;
+    }
+    return med;
+  }
+
+  /// Crops and rectifies the KTP card inside [imageFile] using pre-computed
+  /// [recognizedText]. Shared by both direct crop calls and unit tests.
+  static Future<File?> cropImageForKtpWithRecognizedText(
+    File imageFile,
+    RecognizedText recognizedText,
+  ) async {
+    const List<String> ktpKeywords = [
+      'PROVINSI',
+      'KABUPATEN',
+      'KOTA',
+      'NIK',
+      'AGAMA',
+      'STATUS',
+      'PERKAWINAN',
+      'DARAH',
+      'INDONESIA',
+      'TEMPAT',
+      'LAHIR',
+      'ALAMAT',
+      'ISLAM',
+      'KRISTEN',
+      'KATHOLIK',
+      'KATOLIK',
+      'HINDU',
+      'BUDDHA',
+      'PEKERJAAN',
+      'BERLAKU',
+    ];
+
+    final String fullText = recognizedText.text.toUpperCase();
+    int matchedKeywords = 0;
+    for (final kw in ktpKeywords) {
+      if (fullText.contains(kw)) matchedKeywords++;
+    }
+
+    bool hasNik = false;
+    for (final block in recognizedText.blocks) {
+      for (final line in block.lines) {
+        final digits = line.text.filterNumbersOnly();
+        if (digits.length == 16) {
+          hasNik = true;
+          break;
+        }
+      }
+      if (hasNik) break;
+    }
+
+    if (!hasNik) {
+      final reg16 = RegExp(r'\b\d{16}\b');
+      if (reg16.hasMatch(fullText.replaceAll(' ', ''))) {
+        hasNik = true;
+      }
+    }
+
+    if (!hasNik && (matchedKeywords < 2 || fullText.length < 20)) {
+      return null;
+    }
+
+    final double tiltAngle = _estimateKtpTiltDegrees(recognizedText);
+    final double rad = tiltAngle * pi / 180.0;
+    final double cosT = cos(rad);
+    final double sinT = sin(rad);
+
+    // Locate the primary KTP front card anchor (prefer full 16-digit NIK line)
+    TextLine? nikLine;
+    double? nikV;
+    double? nikU;
+    double nikHeight = 0.0;
+    double nikWidth = 0.0;
+
+    for (final block in recognizedText.blocks) {
+      for (final line in block.lines) {
+        final lineDigits = line.text.filterNumbersOnly();
+        final upperLine = line.text.toUpperCase();
+        final bool isFullNik = lineDigits.length == 16;
+        if (isFullNik || (nikLine == null && upperLine.contains('NIK'))) {
+          nikLine = line;
+          final r = line.boundingBox;
+          nikU = (r.left + r.width / 2) * cosT + (r.top + r.height / 2) * sinT;
+          nikV = -(r.left + r.width / 2) * sinT + (r.top + r.height / 2) * cosT;
+          final double rotW = (r.width * cosT).abs() + (r.height * sinT).abs();
+          final double rotH = (r.width * sinT).abs() + (r.height * cosT).abs();
+          nikHeight = max(rotH, 20.0);
+          nikWidth = max(rotW, nikHeight * 4.0);
+          if (isFullNik) break;
+        }
+      }
+      if (nikLine != null && nikLine.text.filterNumbersOnly().length == 16) {
         break;
       }
     }
 
-    await detector.close();
-    return imageCropped;
+    final double maxAboveNik = nikHeight > 0 ? nikHeight * 7.5 : 800.0;
+    final double maxBelowNik = nikHeight > 0 ? nikHeight * 16.0 : 1600.0;
+    final double maxHorizNik =
+        nikHeight > 0 ? max(nikHeight * 30.0, nikWidth * 2.5) : 2500.0;
+
+    double minU = double.infinity;
+    double maxU = double.negativeInfinity;
+    double minV = double.infinity;
+    double maxV = double.negativeInfinity;
+    final List<Offset> requiredXyPoints = [];
+
+    void updateUV(double x, double y) {
+      requiredXyPoints.add(Offset(x, y));
+      final double u = x * cosT + y * sinT;
+      final double v = -x * sinT + y * cosT;
+      if (u < minU) minU = u;
+      if (u > maxU) maxU = u;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+
+    void recordLinePoints(TextLine line) {
+      if (line.cornerPoints.isNotEmpty) {
+        for (final p in line.cornerPoints) {
+          updateUV(p.x.toDouble(), p.y.toDouble());
+        }
+      } else {
+        final r = line.boundingBox;
+        updateUV(r.left, r.top);
+        updateUV(r.right, r.top);
+        updateUV(r.right, r.bottom);
+        updateUV(r.left, r.bottom);
+      }
+    }
+
+    const List<String> frontCardExclusiveKeywords = [
+      'NIK',
+      'NAMA',
+      'TEMPAT',
+      'LAHIR',
+      'JENIS',
+      'KELAMIN',
+      'LAKI',
+      'PEREMPUAN',
+      'ALAMAT',
+      'RT/RW',
+      'KEL/DESA',
+      'DESA',
+      'KELURAHAN',
+      'KECAMATAN',
+      'PROVINSI',
+      'KABUPATEN',
+      'KOTA',
+      'AGAMA',
+      'STATUS',
+      'PERKAWINAN',
+      'ISLAM',
+      'KRISTEN',
+      'KATOLIK',
+      'KATHOLIK',
+      'HINDU',
+      'BUDDHA',
+      'PEKERJAAN',
+      'KEWARGANEGARAAN',
+      'WNI',
+      'BERLAKU',
+      'SEUMUR',
+      'HIDUP',
+      'DARAH',
+    ];
+
+    bool sawHeader = false;
+    bool sawFooter = false;
+
+    for (final block in recognizedText.blocks) {
+      final blockText = block.text.toUpperCase();
+      if (blockText.contains('KARTU TANDA PENDUDUK') &&
+          !blockText.contains('NIK')) {
+        continue;
+      }
+
+      if (nikV != null && nikU != null) {
+        final r = block.boundingBox;
+        final double cv =
+            -(r.left + r.width / 2) * sinT + (r.top + r.height / 2) * cosT;
+        final double cu =
+            (r.left + r.width / 2) * cosT + (r.top + r.height / 2) * sinT;
+        final double vDiff = cv - nikV;
+        if (vDiff < -maxAboveNik || vDiff > maxBelowNik) {
+          continue;
+        }
+        if ((cu - nikU).abs() > maxHorizNik) {
+          continue;
+        }
+      }
+
+      bool isRelevant = false;
+      for (final kw in frontCardExclusiveKeywords) {
+        if (blockText.contains(kw)) {
+          isRelevant = true;
+          break;
+        }
+      }
+      if (!isRelevant) {
+        for (final line in block.lines) {
+          if (line.text.filterNumbersOnly().length >= 8) {
+            isRelevant = true;
+            break;
+          }
+        }
+      }
+
+      if (isRelevant) {
+        if (blockText.contains('PROVINSI') ||
+            blockText.contains('KABUPATEN') ||
+            blockText.contains('KOTA')) {
+          sawHeader = true;
+        }
+        if (blockText.contains('BERLAKU') ||
+            blockText.contains('SEUMUR') ||
+            blockText.contains('HIDUP') ||
+            blockText.contains('PEKERJAAN') ||
+            blockText.contains('KEWARGA')) {
+          sawFooter = true;
+        }
+        for (final line in block.lines) {
+          recordLinePoints(line);
+        }
+      }
+    }
+
+    if (minU >= maxU || minV >= maxV) {
+      return null;
+    }
+
+    // Include adjacent right-side card fields (photo/signature/date) within front-card bounds
+    final double marginV = nikHeight > 0 ? nikHeight * 2.2 : 45.0;
+    final double marginURight =
+        nikHeight > 0 ? max(nikHeight * 14.0, (maxU - minU) * 0.45) : 320.0;
+
+    for (final block in recognizedText.blocks) {
+      final blockText = block.text.toUpperCase();
+      if (blockText.contains('KARTU TANDA PENDUDUK') &&
+          !blockText.contains('NIK')) {
+        continue;
+      }
+
+      final r = block.boundingBox;
+      final double cu =
+          (r.left + r.width / 2) * cosT + (r.top + r.height / 2) * sinT;
+      final double cv =
+          -(r.left + r.width / 2) * sinT + (r.top + r.height / 2) * cosT;
+      if (cv >= minV - marginV &&
+          cv <= maxV + marginV &&
+          cu >= minU - marginV &&
+          cu <= maxU + marginURight) {
+        for (final line in block.lines) {
+          recordLinePoints(line);
+        }
+      }
+    }
+
+    final double textWidth = maxU - minU;
+    final double textHeight = maxV - minV;
+    if (textHeight < 35 || textWidth < 40) return null;
+
+    var decoded = await img.decodeImageFile(imageFile.absolute.path);
+    if (decoded == null) return null;
+    decoded = img.bakeOrientation(decoded);
+
+    final double imgW = decoded.width.toDouble();
+    final double imgH = decoded.height.toDouble();
+
+    // Estimate ID-1 card dimensions cleanly even when top or bottom lines were missed
+    double cardHeight;
+    double cardWidth;
+    double cardVTop;
+
+    if (sawHeader && sawFooter) {
+      cardHeight = max(textHeight * 1.22, (textWidth * 1.12) / 1.5858);
+      cardWidth = max(cardHeight * 1.5858, textWidth * 1.14);
+      cardHeight = cardWidth / 1.5858;
+      cardVTop = minV - (cardHeight * 0.065);
+    } else if (sawHeader) {
+      cardWidth = max(textWidth * 1.26, textHeight * 1.5858);
+      cardHeight = cardWidth / 1.5858;
+      cardVTop = minV - (cardHeight * 0.065);
+    } else if (nikV != null && sawFooter) {
+      final double estBotV = maxV + max(textHeight * 0.08, 12.0);
+      cardHeight = max((estBotV - nikV) / 0.72, (textWidth * 1.14) / 1.5858);
+      cardWidth = max(cardHeight * 1.5858, textWidth * 1.16);
+      cardHeight = cardWidth / 1.5858;
+      cardVTop = min(nikV - (cardHeight * 0.28), minV - (cardHeight * 0.065));
+    } else if (nikV != null) {
+      cardWidth = max(textWidth * 1.38, textHeight * 1.65);
+      cardHeight = cardWidth / 1.5858;
+      cardVTop = nikV - (cardHeight * 0.28);
+    } else {
+      cardHeight = max(textHeight * 1.24, (textWidth * 1.15) / 1.5858);
+      cardWidth = cardHeight * 1.5858;
+      cardVTop = minV - (cardHeight * 0.08);
+    }
+
+    double cardULeft = minU - (cardWidth * 0.06);
+    if (maxU > cardULeft + (cardWidth * 0.93)) {
+      final double expandedW = (maxU - cardULeft) / 0.93;
+      if (expandedW <= cardWidth * 1.30) {
+        cardWidth = expandedW;
+        cardHeight = cardWidth / 1.5858;
+      } else {
+        cardWidth = max(cardWidth, (maxU - minU) * 1.12);
+        cardHeight = cardWidth / 1.5858;
+        cardULeft = minU - (cardWidth * 0.06);
+      }
+    }
+
+    // Ensure every detected text edge stays safely inside [cardVTop, cardVTop + cardHeight]
+    if (minV < cardVTop + cardHeight * 0.03) {
+      cardVTop = minV - cardHeight * 0.05;
+    }
+    if (maxV > cardVTop + cardHeight * 0.96) {
+      final double neededH = (maxV - cardVTop) / 0.95;
+      if (neededH > cardHeight) {
+        cardHeight = neededH;
+        cardWidth = cardHeight * 1.5858;
+      }
+    }
+
+    // Skip destructive re-crop if image is already cleanly upright & tightly framed
+    final double srcRatio = imgW / imgH;
+    if (tiltAngle.abs() <= 2.5 &&
+        srcRatio >= 1.32 &&
+        srcRatio <= 1.90 &&
+        cardWidth >= imgW * 0.86 &&
+        cardHeight >= imgH * 0.84) {
+      return null;
+    }
+
+    final estRectUv = Rect.fromLTWH(cardULeft, cardVTop, cardWidth, cardHeight);
+
+    // Refine into true 4-corner perspective quad using gradient + contrast boundaries
+    CardCorners? selectedQuad = DocumentCropper.refineIdCardPerspectiveQuad(
+      image: decoded,
+      recognizedText: recognizedText,
+      estRectUv: estRectUv,
+      cosT: cosT,
+      sinT: sinT,
+      type: SmartDocumentType.ktp,
+      requiredPoints: requiredXyPoints,
+    );
+
+    if (selectedQuad == null) {
+      Offset toXY(double u, double v) =>
+          Offset(u * cosT - v * sinT, u * sinT + v * cosT);
+      final double padU = cardWidth * 0.03;
+      final double padV = cardHeight * 0.03;
+      final double fL = estRectUv.left - padU;
+      final double fR = estRectUv.right + padU;
+      final double fT = estRectUv.top - padV;
+      final double fB = estRectUv.bottom + padV;
+      final tl = toXY(fL, fT);
+      final tr = toXY(fR, fT);
+      final br = toXY(fR, fB);
+      final bl = toXY(fL, fB);
+
+      int insideCorners = 0;
+      for (final c in [tl, tr, br, bl]) {
+        if (c.dx >= -imgW * 0.08 &&
+            c.dx <= imgW * 1.08 &&
+            c.dy >= -imgH * 0.08 &&
+            c.dy <= imgH * 1.08) {
+          insideCorners++;
+        }
+      }
+      if (insideCorners < 3) {
+        return null;
+      }
+
+      selectedQuad = CardCorners(
+        topLeft: tl,
+        topRight: tr,
+        bottomRight: br,
+        bottomLeft: bl,
+      );
+    }
+
+    final double quadW =
+        ((selectedQuad.topRight - selectedQuad.topLeft).distance +
+                (selectedQuad.bottomRight - selectedQuad.bottomLeft).distance) /
+            2.0;
+    final double quadH =
+        ((selectedQuad.bottomLeft - selectedQuad.topLeft).distance +
+                (selectedQuad.bottomRight - selectedQuad.topRight).distance) /
+            2.0;
+    if (quadW < 320 || quadH < 200) {
+      return null;
+    }
+
+    return DocumentCropper.rectifyCardQuad(
+      image: decoded,
+      parentDir: imageFile.parent.path,
+      corners: selectedQuad,
+      filePrefix: 'ktp_crop',
+    );
   }
 
   /// Extracts/crops the profile photo area from a KTP image.
@@ -446,8 +698,7 @@ class KtpExtractor {
     final month = int.parse(match.group(2)!);
     final year = int.parse(match.group(3)!);
     if (year < 1900 || month < 1 || month > 12 || day < 1) return false;
-    final bool isLeap =
-        (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+    final bool isLeap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
     final daysInMonth = [
       0,
       31,
@@ -564,7 +815,8 @@ class KtpExtractor {
 
     final normalizedDate = cleaned.replaceAllMapped(
       RegExp(r'(\d{1,2})\s*[\-\/\.]\s*(\d{1,2})\s*[\-\/\.]\s*(\d{4})'),
-      (m) => '${m.group(1)!.padLeft(2, '0')}-${m.group(2)!.padLeft(2, '0')}-${m.group(3)}',
+      (m) =>
+          '${m.group(1)!.padLeft(2, '0')}-${m.group(2)!.padLeft(2, '0')}-${m.group(3)}',
     );
     if (RegExp(r'\d{2}-\d{2}-\d{4}').hasMatch(normalizedDate)) {
       return normalizedDate;
@@ -659,8 +911,11 @@ class KtpExtractor {
 
   /// Estimates 2D KTP layout anchors (value column X and identity text column max X)
   /// to reject right-side photo/signature noise and colon-offset artifacts.
-  static ({double? valueColumnLeft, double? textColumnMaxRight, double? maxCardBottom})
-      _estimateKtpLayout(RecognizedText recognizedText) {
+  static ({
+    double? valueColumnLeft,
+    double? textColumnMaxRight,
+    double? maxCardBottom
+  }) _estimateKtpLayout(RecognizedText recognizedText) {
     final List<double> labelLefts = [];
     final List<double> labelHeights = [];
     final List<double> valueLefts = [];
@@ -691,10 +946,10 @@ class KtpExtractor {
             final inline = recognizedText.findInlineLines(line);
             if (inline.isNotEmpty) {
               // Prefer the main multi-character value token (skip single-char colon token)
-              final valueTok = inline.length >= 2 &&
-                      inline.first.text.trim().length == 1
-                  ? inline[1]
-                  : inline.first;
+              final valueTok =
+                  inline.length >= 2 && inline.first.text.trim().length == 1
+                      ? inline[1]
+                      : inline.first;
               valueLefts.add(valueTok.boundingBox.left);
             }
           }
@@ -729,8 +984,11 @@ class KtpExtractor {
 
   static bool _isOutsideTextColumn(
     TextLine line,
-    ({double? valueColumnLeft, double? textColumnMaxRight, double? maxCardBottom})
-        layout,
+    ({
+      double? valueColumnLeft,
+      double? textColumnMaxRight,
+      double? maxCardBottom
+    }) layout,
   ) {
     if (layout.textColumnMaxRight != null &&
         line.boundingBox.left > layout.textColumnMaxRight!) {
@@ -745,6 +1003,125 @@ class KtpExtractor {
     return false;
   }
 
+  static final RegExp _ktpHeaderOrLabelKeywordRegex = RegExp(
+    r'\b(PROVINSI|DAERAH\s+ISTIMEWA|KABUPATEN|KOTA\s+(?:ADM|ADMINISTRASI|JAKARTA|BANDUNG|SURABAYA|MEDAN|BEKASI|DEPOK|TANGERANG|BOGOR|SEMARANG|MAKASSAR|PALEMBANG|MALANG|SOLO|SURAKARTA|YOGYAKARTA|DENPASAR|BALIKPAPAN|SAMARINDA|BANJARMASIN|PONTIANAK|PADANG|PEKANBARU|BATAM|MANADO)|REPUBLIK\s+INDONESIA|NIK|NAMA|TEMPAT|TEMPATAG|TEMPATFGL|TEMPATAGL|TGL|LAHIR|JENIS|KELAMIN|GOL\.?\s*DARAH|DARAH|ALAMAT|RT\s*\/?\s*RW|RTRW|RTRWE|RTBW|KEL\s*\/?\s*DESA|KELURAHAN|DESA|KECAMATAN|KECAMALAN|KECANATAN|AGAMA|STATUS|PERKAWINAN|PEKERJAAN|PEKERIAAN|KEWARGANEGARAAN|KEWARGA|BERLAKU|HINGGA|SEUMUR|HIDUP)\b',
+  );
+
+  static bool _isDisqualifiedNameValue(String value) {
+    final upper = value.toUpperCase().trim();
+    if (upper.length < 2 || upper == 'NAMA') return true;
+    if (upper.toNikCandidate() != null || RegExp(r'^\d+$').hasMatch(upper)) {
+      return true;
+    }
+    return _ktpHeaderOrLabelKeywordRegex.hasMatch(upper) ||
+        RegExp(r'^PROVINSI\b|^KABUPATEN\b|^KOTA\b').hasMatch(upper);
+  }
+
+  static bool _isDisqualifiedPlaceBirthValue(String value) {
+    final upper = value.toUpperCase().trim();
+    if (upper.isEmpty ||
+        upper == 'LAHIR' ||
+        upper == 'LAHI' ||
+        upper == 'AG LAHIR' ||
+        upper == 'GL' ||
+        upper == 'IGL' ||
+        upper == 'TGL' ||
+        upper.contains('TAL LAHIR') ||
+        upper.contains('VTAL LAHIR')) {
+      return true;
+    }
+    if (upper.toNikCandidate() != null ||
+        RegExp(r'^\d{5,}$').hasMatch(upper.replaceAll(RegExp(r'[^0-9]'), '')) &&
+            RegExp(r'^\d+$').hasMatch(upper)) {
+      return true;
+    }
+    final compactGender = upper.replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    if (compactGender == 'LAKILAKI' ||
+        compactGender == 'LAKELAKI' ||
+        compactGender == 'LAKHLAKI' ||
+        compactGender == 'LAKLAK' ||
+        compactGender == 'PEREMPUAN' ||
+        compactGender == 'REMPUAN') {
+      return true;
+    }
+    return _ktpHeaderOrLabelKeywordRegex.hasMatch(upper);
+  }
+
+  static bool _isDisqualifiedAddressValue(
+    String value, {
+    String? province,
+    String? city,
+    String? district,
+    String? subDistrict,
+  }) {
+    final upper = value.toUpperCase().replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (upper.length < 3) return true;
+    if (upper.toNikCandidate() != null ||
+        RegExp(r'^\d{10,}$').hasMatch(upper)) {
+      return true;
+    }
+    if (RegExp(r'^(PROVINSI|DAERAH\s+ISTIMEWA|KABUPATEN|KOTA|REPUBLIK)\b')
+        .hasMatch(upper)) {
+      return true;
+    }
+    if (province != null &&
+        province.trim().isNotEmpty &&
+        upper.contains(province.toUpperCase().trim())) {
+      return true;
+    }
+    if (city != null &&
+        city.trim().isNotEmpty &&
+        upper == city.toUpperCase().trim()) {
+      return true;
+    }
+    if (subDistrict != null &&
+        subDistrict.trim().isNotEmpty &&
+        upper == subDistrict.toUpperCase().trim()) {
+      return true;
+    }
+    if (district != null &&
+        district.trim().isNotEmpty &&
+        upper == district.toUpperCase().trim()) {
+      return true;
+    }
+    if (_ktpHeaderOrLabelKeywordRegex.hasMatch(upper)) {
+      return true;
+    }
+    final compactGender = upper.replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    if (compactGender == 'LAKILAKI' ||
+        compactGender == 'LAKELAKI' ||
+        compactGender == 'PEREMPUAN') {
+      return true;
+    }
+    return false;
+  }
+
+  static bool _isDisqualifiedSubDistrictValue(String value) {
+    final upper = value.toUpperCase().trim();
+    if (upper.length < 3) return true;
+    if (upper.toNikCandidate() != null || RegExp(r'^\d+$').hasMatch(upper)) {
+      return true;
+    }
+    if (upper.parseRtRwCandidate() != null ||
+        RegExp(r'\d{1,2}[\-\/\.]\d{1,2}[\-\/\.]\d{4}').hasMatch(upper)) {
+      return true;
+    }
+    final compact = upper.replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    if (compact.contains('LAKILAKI') ||
+        compact.contains('LAKELAKI') ||
+        compact.contains('PEREMPUAN')) {
+      return true;
+    }
+    final lower = upper.toLowerCase();
+    if (lower.startsWith('kel') ||
+        lower.startsWith('kev') ||
+        lower.startsWith('desa') ||
+        lower.startsWith('tempat')) {
+      return true;
+    }
+    return _ktpHeaderOrLabelKeywordRegex.hasMatch(upper);
+  }
+
   /// Evaluates a candidate [name] string near a `Nama` label for plausibility.
   static int _scoreNameCandidate(
     String cleanedName, {
@@ -753,14 +1130,8 @@ class KtpExtractor {
     required double? lineConfidence,
     required bool outsideTextCol,
   }) {
-    if (cleanedName.isEmpty) return -1000;
+    if (_isDisqualifiedNameValue(cleanedName)) return -10000;
     final upper = cleanedName.toUpperCase().trim();
-    if (upper.length < 2 || upper == 'NAMA') return -1000;
-    if (RegExp(
-      r'\b(PROVINSI|KABUPATEN|KOTA|TEMPAT|LAHIR|KELAMIN|ALAMAT|KECAMATAN|AGAMA|PEKERJAAN|BERLAKU|SEUMUR)\b',
-    ).hasMatch(upper)) {
-      return -500;
-    }
     int score = 0;
     if (startsWithLabel) score += 30;
     if (alignedWithValueCol) score += 20;
@@ -948,7 +1319,7 @@ class KtpExtractor {
                   : line.confidence,
               outsideTextCol: outsideTextCol,
             );
-            if (candScore > bestNameScore) {
+            if (candScore >= 0 && candScore > bestNameScore) {
               bestNameScore = candScore;
               name = cleanedName;
               recordLineConfidence('name', line, inlineLines);
@@ -968,29 +1339,39 @@ class KtpExtractor {
             (placeBirth == null || birthDay == null) &&
             (lowerText.contains('tempat') ||
                 lowerText.contains('lahir') ||
-                (lowerText.contains('tgl') && !lowerText.contains('berlaku')))) {
+                (lowerText.contains('tgl') &&
+                    !lowerText.contains('berlaku')))) {
           final inlineLines = recognizedText.findInlineLines(
             line,
             maxRight: layout.textColumnMaxRight,
           );
-          String lineText = (recognizedText.findKtpFieldValue(
-                    line,
-                    'tempat/tgl lahir',
-                    valueColumnLeft: layout.valueColumnLeft,
-                    maxRight: layout.textColumnMaxRight,
-                  ) ??
-                  recognizedText.findKtpFieldValue(
-                    line,
-                    'tempattgl lahir',
-                    valueColumnLeft: layout.valueColumnLeft,
-                    maxRight: layout.textColumnMaxRight,
-                  ) ??
-                  recognizedText.findAndClean(line, 'tempat/tgl lahir') ??
-                  recognizedText.findAndClean(line, 'tempattgl lahir') ??
-                  recognizedText.findAndClean(line, 'tempat/tgl') ??
-                  recognizedText.findAndClean(line, 'tempat tgl lahir') ??
-                  recognizedText.findAndClean(line, 'tempat lahir') ??
-                  text)
+          final bool sameLineHasBirthData =
+              text.toBirthDateCandidate() != null || text.contains(',');
+          final String cleanedSelf =
+              text.removeKtpLabelPrefix().cleanKtpValue();
+          final bool sameLineHasGluedPlace = sameLineHasBirthData ||
+              (cleanedSelf.length < text.trim().length &&
+                  cleanedSelf.isNotEmpty);
+          String lineText = (sameLineHasGluedPlace
+                  ? cleanedSelf
+                  : (recognizedText.findKtpFieldValue(
+                        line,
+                        'tempat/tgl lahir',
+                        valueColumnLeft: layout.valueColumnLeft,
+                        maxRight: layout.textColumnMaxRight,
+                      ) ??
+                      recognizedText.findKtpFieldValue(
+                        line,
+                        'tempattgl lahir',
+                        valueColumnLeft: layout.valueColumnLeft,
+                        maxRight: layout.textColumnMaxRight,
+                      ) ??
+                      recognizedText.findAndClean(line, 'tempat/tgl lahir') ??
+                      recognizedText.findAndClean(line, 'tempattgl lahir') ??
+                      recognizedText.findAndClean(line, 'tempat/tgl') ??
+                      recognizedText.findAndClean(line, 'tempat tgl lahir') ??
+                      recognizedText.findAndClean(line, 'tempat lahir') ??
+                      text))
               .removeKtpLabelPrefix()
               .cleanKtpValue();
 
@@ -1051,13 +1432,7 @@ class KtpExtractor {
                 cleanCandidate.replaceFirst(RegExp(r'\s+\d$'), '').trim();
             ambiguousFields.add('placeBirth');
           }
-          if (cleanCandidate.isNotEmpty &&
-              cleanCandidate != 'LAHIR' &&
-              !cleanCandidate.contains('TAL LAHIR') &&
-              !cleanCandidate.contains('VTAL LAHIR') &&
-              cleanCandidate != 'GL' &&
-              cleanCandidate != 'IGL' &&
-              cleanCandidate != 'TGL') {
+          if (!_isDisqualifiedPlaceBirthValue(cleanCandidate)) {
             placeBirth = cleanCandidate;
             recordLineConfidence('placeBirth', line, inlineLines);
           }
@@ -1160,11 +1535,15 @@ class KtpExtractor {
                   '')
               .trim();
           if (cleaned.isNotEmpty &&
-              !cleaned.toLowerCase().startsWith('alamat') &&
-              cleaned.length >= 3) {
+              !_isDisqualifiedAddressValue(
+                cleaned,
+                province: province,
+                city: city,
+                district: district,
+                subDistrict: subDistrict,
+              )) {
             // Cek apakah baris alamat berlanjut ke baris tepat di bawahnya sebelum RT/RW / Kel/Desa
-            final anchorLine =
-                inlineLines.isNotEmpty ? inlineLines.last : line;
+            final anchorLine = inlineLines.isNotEmpty ? inlineLines.last : line;
             final contLine = recognizedText.findNextRowValue(
               anchorLine,
               valueColumnLeft: layout.valueColumnLeft,
@@ -1173,25 +1552,29 @@ class KtpExtractor {
             if (contLine != null) {
               final contClean = contLine.text.cleanKtpValue();
               final contUpper = contClean.toUpperCase();
-              final bool looksLikeRtRwNoise =
-                  contClean.parseRtRwCandidate() != null ||
+              final bool looksLikeRtRwNoise = contClean.parseRtRwCandidate() !=
+                      null ||
                   contClean.parseRtRwPartial() != null ||
                   RegExp(r'^[\#\*\-\.\:\|\s]*\d{3,6}\b').hasMatch(contUpper) ||
                   RegExp(r'\d{1,3}\s*[\/\\\|\:\-\.#]\s*\d{1,3}')
                       .hasMatch(contUpper) ||
                   RegExp(r'^[\#\|\/\-\:\.]+\s*\d+').hasMatch(contUpper);
-              final bool matchesRegionOrOtherField =
-                  (subDistrict != null && contUpper == subDistrict) ||
-                  (district != null && contUpper == district) ||
-                  RegExp(
-                    r'\b(RT|RW|KEL|DESA|KECAMATAN|KECAMALAN|AGAMA|STATUS|PEKERJAAN|BERLAKU|GOL|DARAH|SEUMUR)\b',
-                  ).hasMatch(contUpper);
+              final bool isDisqualifiedCont = _isDisqualifiedAddressValue(
+                    contClean,
+                    province: province,
+                    city: city,
+                    district: district,
+                    subDistrict: subDistrict,
+                  ) ||
+                  contUpper == cleaned.toUpperCase() ||
+                  cleaned.toUpperCase().contains(contUpper);
               if (contClean.isNotEmpty &&
                   !looksLikeRtRwNoise &&
-                  !matchesRegionOrOtherField &&
+                  !isDisqualifiedCont &&
                   contClean.toBirthDateCandidate() == null) {
-                cleaned =
-                    '$cleaned $contClean'.replaceAll(RegExp(r'\s+'), ' ').trim();
+                cleaned = '$cleaned $contClean'
+                    .replaceAll(RegExp(r'\s+'), ' ')
+                    .trim();
               }
             }
             address = cleaned;
@@ -1325,16 +1708,7 @@ class KtpExtractor {
                 cleanedSub = district;
               }
 
-              final upperSub = cleanedSub
-                  .toUpperCase()
-                  .replaceAll('-', '')
-                  .replaceAll(' ', '');
-              if (cleanedSub.length >= 3 &&
-                  !upperSub.contains('LAKILAKI') &&
-                  !upperSub.contains('PEREMPUAN') &&
-                  !cleanedSub.toLowerCase().startsWith('kel') &&
-                  !cleanedSub.toLowerCase().startsWith('kev') &&
-                  !cleanedSub.toLowerCase().startsWith('desa')) {
+              if (!_isDisqualifiedSubDistrictValue(cleanedSub)) {
                 subDistrict = cleanedSub.toUpperCase();
                 recordLineConfidence('subDistrict', line, inlineLines);
               }
@@ -1672,7 +2046,8 @@ class KtpExtractor {
           }
           if (religion != null) break;
           // Deteksi typo OCR agama berbasis batas kata agar tidak cocok dengan substring (misal KABUPATEN/HINGGA/BUDI)
-          if (RegExp(r'\b(1SLAM|ISTAM|ISTAME|1SAM|SLAM|SLAME|1SEAM|SEAM|ŞEAM|ISLA)\b')
+          if (RegExp(
+                  r'\b(1SLAM|ISTAM|ISTAME|1SAM|SLAM|SLAME|1SEAM|SEAM|ŞEAM|ISLA)\b')
               .hasMatch(upperLine)) {
             religion = 'ISLAM';
             fallbackDerivedFields.add('religion');
@@ -1889,8 +2264,7 @@ class KtpExtractor {
         for (final line in block.lines) {
           if (_isOutsideTextColumn(line, layout)) continue;
           final uLine = line.text.toUpperCase().trim();
-          if (uLine.startsWith('NAMA') ||
-              RegExp(r'\bNAMA\b').hasMatch(uLine)) {
+          if (uLine.startsWith('NAMA') || RegExp(r'\bNAMA\b').hasMatch(uLine)) {
             final inlineLines = recognizedText.findInlineLines(
               line,
               maxRight: layout.textColumnMaxRight,
@@ -2019,9 +2393,9 @@ class KtpExtractor {
             ).hasMatch(uLine);
             final bool alreadyUsedOtherField =
                 (occupation != null && uLine == occupation.toUpperCase()) ||
-                (name != null && uLine == name.toUpperCase()) ||
-                (religion != null && uLine == religion.toUpperCase()) ||
-                (marital != null && uLine == marital.toUpperCase());
+                    (name != null && uLine == name.toUpperCase()) ||
+                    (religion != null && uLine == religion.toUpperCase()) ||
+                    (marital != null && uLine == marital.toUpperCase());
             if (matchesAddressKeyword && !alreadyUsedOtherField) {
               final val = line.text.removeKtpLabelPrefix().cleanKtpValue();
               if (val.isNotEmpty && !val.toUpperCase().startsWith('ALAMAT')) {
@@ -2088,15 +2462,35 @@ class KtpExtractor {
       rank += 12;
     }
     if (m.province != null &&
-        KtpRegionData.provinces.values.contains(m.province!.toUpperCase().trim())) {
+        KtpRegionData.provinces.values
+            .contains(m.province!.toUpperCase().trim())) {
       rank += 10;
     }
+    if (m.name != null &&
+        m.name!.trim().isNotEmpty &&
+        !_isDisqualifiedNameValue(m.name!)) {
+      rank += 4;
+    } else if (m.name != null && _isDisqualifiedNameValue(m.name!)) {
+      rank -= 80;
+    }
+    if (m.placeBirth != null &&
+        m.placeBirth!.trim().isNotEmpty &&
+        !_isDisqualifiedPlaceBirthValue(m.placeBirth!)) {
+      rank += 4;
+    } else if (m.placeBirth != null &&
+        _isDisqualifiedPlaceBirthValue(m.placeBirth!)) {
+      rank -= 40;
+    }
+    if (m.address != null &&
+        m.address!.trim().isNotEmpty &&
+        !_isDisqualifiedAddressValue(m.address!)) {
+      rank += 4;
+    } else if (m.address != null && _isDisqualifiedAddressValue(m.address!)) {
+      rank -= 80;
+    }
     for (final v in [
-      m.name,
       m.birthDay,
-      m.placeBirth,
       m.gender,
-      m.address,
       m.subDistrict,
       m.district,
       m.province,
@@ -2199,10 +2593,11 @@ class KtpExtractor {
   }
 
   static String? _pickMoreCompleteAddress(String? a, String? b) {
-    if (a == null || a.trim().isEmpty) {
-      return (b != null && b.trim().isNotEmpty) ? b : null;
-    }
-    if (b == null || b.trim().isEmpty) return a;
+    final bool aDisq = a == null || _isDisqualifiedAddressValue(a);
+    final bool bDisq = b == null || _isDisqualifiedAddressValue(b);
+    if (aDisq && bDisq) return null;
+    if (aDisq) return b;
+    if (bDisq) return a;
     final aUpper = a.toUpperCase().replaceAll(RegExp(r'\s+'), ' ').trim();
     final bUpper = b.toUpperCase().replaceAll(RegExp(r'\s+'), ' ').trim();
     if (aUpper == bUpper) return a;
@@ -2398,8 +2793,12 @@ class KtpExtractor {
         primary.address!.trim().isNotEmpty &&
         fallback.address != null &&
         fallback.address!.trim().isNotEmpty) {
-      final aU = primary.address!.toUpperCase().replaceAll(RegExp(r'\s+'), ' ').trim();
-      final bU = fallback.address!.toUpperCase().replaceAll(RegExp(r'\s+'), ' ').trim();
+      final aU =
+          primary.address!.toUpperCase().replaceAll(RegExp(r'\s+'), ' ').trim();
+      final bU = fallback.address!
+          .toUpperCase()
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
       if (aU != bU && !aU.startsWith(bU) && !bU.startsWith(aU)) {
         preservedFlags.add('address');
         conflictNotes.add(
@@ -2516,7 +2915,8 @@ class KtpExtractor {
           notes.add('Provinsi diisi otomatis dari NIK ($expectedProv)');
           addressMatchScore += 0.15;
         } else {
-          final normProv = province.toUpperCase().replaceAll('PROVINSI', '').trim();
+          final normProv =
+              province.toUpperCase().replaceAll('PROVINSI', '').trim();
           if (KtpRegionData.isProvinceMatching(nik, province)) {
             province = expectedProv;
             score += 0.15;
@@ -2571,7 +2971,8 @@ class KtpExtractor {
         }
       }
       if (!provinceMatchedNik &&
-          KtpRegionData.provinces.values.contains(province.toUpperCase().trim())) {
+          KtpRegionData.provinces.values
+              .contains(province.toUpperCase().trim())) {
         addressMatchScore += 0.15;
       }
     }
@@ -2631,7 +3032,8 @@ class KtpExtractor {
     final Map<String, double> fieldConfidences = {};
     final Set<String> needsVerification = {...extraNeedsVerification};
 
-    double baseFieldConf(String key, bool isPresent, {double fallbackVal = 0.85}) {
+    double baseFieldConf(String key, bool isPresent,
+        {double fallbackVal = 0.85}) {
       if (!isPresent) return 0.0;
       return (ocrLineConfidences[key] ?? fallbackVal).clamp(0.0, 1.0);
     }
@@ -2640,7 +3042,8 @@ class KtpExtractor {
     double nikConf = (nik != null && nik.isPlausibleNik)
         ? (ocrLineConfidences['nik'] ?? 0.95)
         : ((nik != null && nik.length == 16) ? 0.50 : 0.0);
-    if (repairedFields.contains('nik') || fallbackDerivedFields.contains('nik')) {
+    if (repairedFields.contains('nik') ||
+        fallbackDerivedFields.contains('nik')) {
       nikConf = min(nikConf, 0.65);
       needsVerification.add('nik');
       notes.add(
@@ -2649,15 +3052,18 @@ class KtpExtractor {
     if (extraNeedsVerification.contains('nik')) {
       nikConf = min(nikConf, 0.60);
     }
-    fieldConfidences['nik'] = double.parse(nikConf.clamp(0.0, 1.0).toStringAsFixed(2));
+    fieldConfidences['nik'] =
+        double.parse(nikConf.clamp(0.0, 1.0).toStringAsFixed(2));
     if (nikConf < 0.70) needsVerification.add('nik');
 
     // Name
-    double nameConf = baseFieldConf('name', _isReadableTextField(name, minLen: 2),
+    double nameConf = baseFieldConf(
+        'name', _isReadableTextField(name, minLen: 2),
         fallbackVal: 0.90);
     if (fallbackDerivedFields.contains('name')) nameConf *= 0.75;
     if (extraNeedsVerification.contains('name')) nameConf = min(nameConf, 0.60);
-    fieldConfidences['name'] = double.parse(nameConf.clamp(0.0, 1.0).toStringAsFixed(2));
+    fieldConfidences['name'] =
+        double.parse(nameConf.clamp(0.0, 1.0).toStringAsFixed(2));
     if (nameConf < 0.70) needsVerification.add('name');
 
     // Place & BirthDay
@@ -2671,8 +3077,7 @@ class KtpExtractor {
         double.parse(placeConf.clamp(0.0, 1.0).toStringAsFixed(2));
     if (placeConf < 0.70) needsVerification.add('placeBirth');
 
-    double birthConf = baseFieldConf(
-        'birthDay', _isValidBirthDate(birthDay),
+    double birthConf = baseFieldConf('birthDay', _isValidBirthDate(birthDay),
         fallbackVal: 0.90);
     if (fallbackDerivedFields.contains('birthDay')) {
       birthConf = min(birthConf, 0.65);
@@ -2718,7 +3123,9 @@ class KtpExtractor {
         'address', _isReadableTextField(address, minLen: 3),
         fallbackVal: 0.88);
     if (fallbackDerivedFields.contains('address')) addrConf *= 0.80;
-    if (extraNeedsVerification.contains('address')) addrConf = min(addrConf, 0.60);
+    if (extraNeedsVerification.contains('address')) {
+      addrConf = min(addrConf, 0.60);
+    }
     fieldConfidences['address'] =
         double.parse(addrConf.clamp(0.0, 1.0).toStringAsFixed(2));
     if (addrConf < 0.70) needsVerification.add('address');
@@ -2732,9 +3139,9 @@ class KtpExtractor {
     if (rtRwConf < 0.70) needsVerification.add('rtRw');
 
     // Region & secondary fields
-    fieldConfidences['subDistrict'] = double.parse(
-        baseFieldConf('subDistrict', _isReadableTextField(subDistrict, minLen: 3))
-            .toStringAsFixed(2));
+    fieldConfidences['subDistrict'] = double.parse(baseFieldConf(
+            'subDistrict', _isReadableTextField(subDistrict, minLen: 3))
+        .toStringAsFixed(2));
     fieldConfidences['district'] = double.parse(
         baseFieldConf('district', _isReadableTextField(district, minLen: 3))
             .toStringAsFixed(2));
@@ -2763,9 +3170,9 @@ class KtpExtractor {
     fieldConfidences['occupation'] = double.parse(
         baseFieldConf('occupation', occupation != null && occupation.isNotEmpty)
             .toStringAsFixed(2));
-    fieldConfidences['nationality'] = double.parse(
-        baseFieldConf('nationality', nationality != null && nationality.isNotEmpty)
-            .toStringAsFixed(2));
+    fieldConfidences['nationality'] = double.parse(baseFieldConf(
+            'nationality', nationality != null && nationality.isNotEmpty)
+        .toStringAsFixed(2));
     fieldConfidences['validUntil'] = double.parse(
         baseFieldConf('validUntil', validUntil != null && validUntil.isNotEmpty)
             .toStringAsFixed(2));
@@ -2800,10 +3207,11 @@ class KtpExtractor {
     ]) {
       if (present) filledPipelineSlots++;
     }
-    final double pipelineConfidence =
-        double.parse((filledPipelineSlots / 12.0).clamp(0.0, 1.0).toStringAsFixed(2));
+    final double pipelineConfidence = double.parse(
+        (filledPipelineSlots / 12.0).clamp(0.0, 1.0).toStringAsFixed(2));
 
-    final List<double> lineConfs = ocrLineConfidences.values.where((v) => v > 0).toList();
+    final List<double> lineConfs =
+        ocrLineConfidences.values.where((v) => v > 0).toList();
     final double textConfidence = lineConfs.isNotEmpty
         ? double.parse((lineConfs.reduce((a, b) => a + b) / lineConfs.length)
             .clamp(0.0, 1.0)
@@ -2868,10 +3276,13 @@ class KtpExtractor {
       print('Nationality: $nationality');
       print('Valid Until: $validUntil');
       print('Confidence Score: ${(confidenceScore * 100).toStringAsFixed(1)}%');
-      print('Pipeline Confidence: ${(pipelineConfidence * 100).toStringAsFixed(1)}%');
+      print(
+          'Pipeline Confidence: ${(pipelineConfidence * 100).toStringAsFixed(1)}%');
       print('Text Confidence: ${(textConfidence * 100).toStringAsFixed(1)}%');
-      print('Field Validation: ${(fieldValidationConfidence * 100).toStringAsFixed(1)}%');
-      print('Address Match: ${(addressMatchConfidence * 100).toStringAsFixed(1)}%');
+      print(
+          'Field Validation: ${(fieldValidationConfidence * 100).toStringAsFixed(1)}%');
+      print(
+          'Address Match: ${(addressMatchConfidence * 100).toStringAsFixed(1)}%');
       print('Needs Verification: ${needsVerification.toList()}');
       print('Structurally Valid: $isStructurallyValid');
       print('Dukcapil Ready: $isDukcapilReady');
@@ -2979,19 +3390,28 @@ class KtpExtractor {
     KtpValidationOptions options = const KtpValidationOptions(),
   }) {
     if (!validateKtpReadability(model, options: options).isValid) return false;
-    return model.confidenceScore >= 0.85 &&
-        model.rt != null &&
-        model.rw != null &&
-        model.city != null &&
-        model.district != null &&
-        model.subDistrict != null &&
-        model.address != null &&
-        model.nationality != null &&
-        model.religion != null &&
-        model.occupation != null &&
-        model.marital != null &&
-        model.placeBirth != null &&
-        model.validUntil != null;
+    final bool hasPlausibleNik = model.nik != null && model.nik!.isPlausibleNik;
+    final bool hasAllDetailFields =
+        _isReadableTextField(model.name, minLen: 2) &&
+            _isReadableTextField(model.placeBirth, minLen: 2) &&
+            _isValidBirthDate(model.birthDay) &&
+            (model.gender == 'LAKI-LAKI' || model.gender == 'PEREMPUAN') &&
+            _isValidRtRwPart(model.rt) &&
+            _isValidRtRwPart(model.rw) &&
+            !_isInvalidCityValue(model.city) &&
+            _isReadableTextField(model.district, minLen: 3) &&
+            _isReadableTextField(model.subDistrict, minLen: 3) &&
+            _isReadableTextField(model.address, minLen: 3) &&
+            _isReadableTextField(model.province, minLen: 3) &&
+            model.nationality != null &&
+            model.religion != null &&
+            model.occupation != null &&
+            model.marital != null &&
+            model.validUntil != null;
+    if (!hasPlausibleNik || !hasAllDetailFields) return false;
+    // Allow stopping immediately once every required and detail field is cleanly filled
+    // even when confidenceScore is capped (e.g. 0.75) due to verification notes.
+    return model.confidenceScore >= 0.70;
   }
 
   /// Validates that [model] was extracted from a clear, genuine Indonesian e-KTP
@@ -3120,10 +3540,21 @@ class KtpExtractor {
       if (v != null && v.trim().isNotEmpty) secondaryReadable++;
     }
 
-    // Evaluate photo/OCR readability independently of isDukcapilReady
+    // Evaluate photo/OCR readability independently of isDukcapilReady.
+    // When all mandatory, structural, address-match, secondary, text (>=0.60),
+    // and aggregate confidence (>=minConfidenceScore) checks pass with a full
+    // pipelineConfidence (1.0), a minor dip in fieldValidationConfidence caused
+    // by multi-pass verification caps should flag isDukcapilReady=false rather
+    // than forcing the user to retake an otherwise legible photo.
+    final bool hasCompleteStructuredExtraction = unreadable.isEmpty &&
+        model.isStructurallyValid &&
+        secondaryReadable >= 3 &&
+        model.pipelineConfidence >= 1.0 &&
+        model.addressMatchConfidence >= 0.80;
     final bool hasLowOcrTextQuality =
         (model.textConfidence > 0 && model.textConfidence < 0.60) ||
-            (model.fieldValidationConfidence > 0 &&
+            (!hasCompleteStructuredExtraction &&
+                model.fieldValidationConfidence > 0 &&
                 model.fieldValidationConfidence < 0.65) ||
             (model.pipelineConfidence > 0 && model.pipelineConfidence < 0.80);
 
@@ -3144,38 +3575,495 @@ class KtpExtractor {
     );
   }
 
-  /// Runs multi-pass KTP OCR extraction, automatically triggering zoomed card
-  /// region crops (`text_col`, `upper`, `lower`, `gray_enh`) whenever initial
-  /// passes leave missing fields or fail [validateKtpReadability].
+  /// Evaluates whether a single OCR pass (`0°` vs `180°`) is right-side-up using
+  /// NIK plausibility, KTP structure keywords, line vector direction, and
+  /// header/footer vertical positions.
+  @visibleForTesting
+  static ({
+    int score,
+    bool looksInverted,
+    bool isDecisivelyUpright,
+    int keywords,
+  }) scoreKtpOrientationCandidate(
+    RecognizedText recognizedText,
+    KtpModel model, {
+    double? imageHeight,
+  }) {
+    int score = 0;
+    bool looksInverted = false;
+    final int keywords = _countKtpKeywords(recognizedText.text);
+
+    if (model.nik != null && model.nik!.isPlausibleNik) {
+      score += 45;
+    } else if ((model.nik?.filterNumbersOnly().length ?? 0) == 16) {
+      score += 20;
+    }
+    if (model.isStructurallyValid) score += 25;
+    if (model.isDukcapilReady) score += 15;
+    score += keywords * 6;
+
+    for (final v in [
+      model.name,
+      model.birthDay,
+      model.placeBirth,
+      model.gender,
+      model.address,
+      model.rt,
+      model.rw,
+      model.subDistrict,
+      model.district,
+      model.city,
+      model.province,
+      model.religion,
+      model.marital,
+      model.occupation,
+      model.nationality,
+      model.validUntil,
+    ]) {
+      if (v != null && v.trim().isNotEmpty) score += 5;
+    }
+
+    // Check geometric direction and vertical positions of anchor zones
+    double sumCos = 0.0;
+    int angleCount = 0;
+    double maxBottomY = 0.0;
+    final List<({String text, double centerY})> positionedLines = [];
+
+    for (final block in recognizedText.blocks) {
+      for (final line in block.lines) {
+        final r = line.boundingBox;
+        maxBottomY = max(maxBottomY, r.bottom);
+        final String upper = line.text.toUpperCase();
+        positionedLines.add((text: upper, centerY: (r.top + r.bottom) * 0.5));
+        if (line.cornerPoints.length >= 2) {
+          final p0 = line.cornerPoints[0];
+          final p1 = line.cornerPoints[1];
+          final double dx = (p1.x - p0.x).toDouble();
+          final double dy = (p1.y - p0.y).toDouble();
+          final double len = sqrt(dx * dx + dy * dy);
+          if (len >= 20.0) {
+            sumCos += dx / len;
+            angleCount++;
+          }
+        }
+      }
+    }
+
+    if (angleCount > 0 && (sumCos / angleCount) < -0.35) {
+      score -= 35;
+      looksInverted = true;
+    }
+
+    bool hasTopHeaderAnchor = false;
+    bool hasBottomFooterAnchor = false;
+    final double h = (imageHeight != null && imageHeight > 0)
+        ? imageHeight
+        : max(maxBottomY, 1.0);
+    if (h > 1.0) {
+      for (final item in positionedLines) {
+        final double relY = item.centerY / h;
+        final t = item.text;
+        if (t.contains('PROVINSI') ||
+            t.contains('KABUPATEN') ||
+            t.contains('KOTA ')) {
+          if (relY <= 0.40) {
+            score += 12;
+            hasTopHeaderAnchor = true;
+          } else if (relY >= 0.62) {
+            score -= 28;
+            looksInverted = true;
+          }
+        } else if (t.contains('NIK')) {
+          if (relY <= 0.48) {
+            score += 8;
+          } else if (relY >= 0.58) {
+            score -= 18;
+            looksInverted = true;
+          }
+        } else if (t.contains('BERLAKU') ||
+            t.contains('SEUMUR') ||
+            t.contains('KEWARGA')) {
+          if (relY >= 0.48) {
+            score += 8;
+            hasBottomFooterAnchor = true;
+          } else if (relY <= 0.40) {
+            score -= 20;
+            looksInverted = true;
+          }
+        }
+      }
+    }
+
+    final bool hasPlausibleNik = model.nik != null && model.nik!.isPlausibleNik;
+    final bool hasStrongVerticalUprightStructure = hasTopHeaderAnchor &&
+        (hasBottomFooterAnchor || model.birthDay != null) &&
+        keywords >= 4 &&
+        (hasPlausibleNik || (model.nik?.filterNumbersOnly().length ?? 0) == 16);
+
+    final bool isDecisivelyUpright = !looksInverted &&
+        ((hasPlausibleNik &&
+                keywords >= 4 &&
+                model.name != null &&
+                model.name!.trim().isNotEmpty &&
+                model.birthDay != null) ||
+            hasStrongVerticalUprightStructure);
+
+    return (
+      score: score,
+      looksInverted: looksInverted,
+      isDecisivelyUpright: isDecisivelyUpright,
+      keywords: keywords,
+    );
+  }
+
+  /// Selects between a `0°` candidate and a `180°` rotated candidate using
+  /// visual pasfoto placement + OCR structure/orientation scoring.
+  @visibleForTesting
+  static String selectBestKtpOrientationCandidate({
+    required RecognizedText zeroRecognized,
+    required KtpModel zeroModel,
+    required RecognizedText flippedRecognized,
+    required KtpModel flippedModel,
+    double? imageHeight,
+  }) {
+    final eval0 = scoreKtpOrientationCandidate(
+      zeroRecognized,
+      zeroModel,
+      imageHeight: imageHeight,
+    );
+    final eval180 = scoreKtpOrientationCandidate(
+      flippedRecognized,
+      flippedModel,
+      imageHeight: imageHeight,
+    );
+    if (eval180.score > eval0.score) return '180';
+    if (eval180.score == eval0.score &&
+        eval0.looksInverted &&
+        !eval180.looksInverted) {
+      return '180';
+    }
+    return '0';
+  }
+
+  /// Runs the full separated pipeline:
+  /// `DETECT -> CROP -> ORIENTATION CORRECTION (0/90/180/270) -> OCR -> FIELD EXTRACTION`.
+  ///
+  /// Exposes [KtpExtractionPipelineResult.cropResult] separately from
+  /// [KtpExtractionPipelineResult.ktpModel] so callers and QA can diagnose
+  /// crop failures independently from OCR/parsing issues.
+  static Future<KtpExtractionPipelineResult> extractKtpWithPipeline(
+    File imageFile, {
+    KtpValidationOptions options = const KtpValidationOptions(),
+    bool collectDebugImages = false,
+  }) async {
+    final Stopwatch totalSw = Stopwatch()..start();
+    final KtpCropResult cropResult = await detectAndCropKtp(
+      imageFile,
+      saveNormalizedDebugFile: collectDebugImages,
+    );
+    final Stopwatch ocrSw = Stopwatch()..start();
+    final ({
+      KtpModel model,
+      File ocrInputFile,
+      int selectedOrientDeg,
+      String orientationNote,
+    }) extracted = await _extractWithZoomFallbackCore(
+      primaryImage: cropResult.effectiveImageForOcr,
+      originalImage: imageFile,
+      initialOrientationDegrees: cropResult.orientationDegrees,
+      options: options,
+      keepFinalOrientedFile: true,
+    );
+    ocrSw.stop();
+    totalSw.stop();
+
+    int? ocrW;
+    int? ocrH;
+    if (collectDebugImages) {
+      final decodedOcr =
+          await img.decodeImageFile(extracted.ocrInputFile.absolute.path);
+      ocrW = decodedOcr?.width;
+      ocrH = decodedOcr?.height;
+    }
+
+    final KtpReadabilityResult readability =
+        validateKtpReadability(extracted.model, options: options);
+
+    return KtpExtractionPipelineResult(
+      cropResult: cropResult,
+      ktpModel: extracted.model,
+      readability: readability,
+      selectedOrientationDegrees: extracted.selectedOrientDeg,
+      ocrInputFile: extracted.ocrInputFile,
+      ocrInputWidth: ocrW,
+      ocrInputHeight: ocrH,
+      ocrDurationMs: ocrSw.elapsedMilliseconds,
+      totalDurationMs: totalSw.elapsedMilliseconds,
+      orientationDecisionNote: extracted.orientationNote,
+    );
+  }
+
+  /// Runs multi-pass KTP OCR extraction, automatically normalizing upright
+  /// orientation (`0°/90°/180°/270°`) before running zoomed card region crops
+  /// (`text_col`, `upper`, `lower`, `gray_enh`) and original-image fallback.
   static Future<KtpModel> extractKtpWithZoomFallback({
     required File primaryImage,
     File? secondaryImage,
     required File originalImage,
     KtpValidationOptions options = const KtpValidationOptions(),
   }) async {
+    final result = await _extractWithZoomFallbackCore(
+      primaryImage: primaryImage,
+      secondaryImage: secondaryImage,
+      originalImage: originalImage,
+      options: options,
+      keepFinalOrientedFile: false,
+    );
+    return result.model;
+  }
+
+  static Future<
+      ({
+        KtpModel model,
+        File ocrInputFile,
+        int selectedOrientDeg,
+        String orientationNote,
+      })> _extractWithZoomFallbackCore({
+    required File primaryImage,
+    File? secondaryImage,
+    required File originalImage,
+    int initialOrientationDegrees = 0,
+    KtpValidationOptions options = const KtpValidationOptions(),
+    bool keepFinalOrientedFile = false,
+  }) async {
     final List<KtpModel> candidates = [];
+    final List<({File file, int rank, int keywords, bool hasNik})> passRecords =
+        [];
     final Set<String> seenPaths = {};
     final List<File> tempFiles = [];
+
+    Future<({RecognizedText rt, KtpModel model})> evaluatePassOnly(
+        File file) async {
+      final rt = await recognizeFile(file);
+      final model = extractFromOcr(rt);
+      return (rt: rt, model: model);
+    }
+
+    void recordCandidate(File file, KtpModel model) {
+      if (seenPaths.add(file.path)) {
+        candidates.add(model);
+        passRecords.add((
+          file: file,
+          rank: _modelQualityRank(model),
+          keywords: _countKtpKeywords(model.rawText ?? ''),
+          hasNik: model.nik != null && model.nik!.isPlausibleNik,
+        ));
+      }
+    }
 
     Future<KtpModel> addPass(File file) async {
       if (!seenPaths.add(file.path)) return candidates.last;
       final model = await extractKtp(file);
       candidates.add(model);
+      passRecords.add((
+        file: file,
+        rank: _modelQualityRank(model),
+        keywords: _countKtpKeywords(model.rawText ?? ''),
+        hasNik: model.nik != null && model.nik!.isPlausibleNik,
+      ));
       return model;
     }
 
+    File activePrimary = primaryImage;
+    int selectedOrientDeg = initialOrientationDegrees;
+    final List<String> orientNotes = [];
+
     try {
-      await addPass(primaryImage);
-      var merged = pickBestAndMerge(candidates);
-      if (_isDetailedKtpComplete(merged, options: options)) {
-        return merged;
+      // Stage 3: Orientation Correction (handle portrait 90/270 fallback & 0/180 upright check)
+      img.Image? primaryDecoded;
+      try {
+        final bytes = await primaryImage.readAsBytes();
+        final decoded = img.decodeImage(bytes);
+        if (decoded != null) {
+          primaryDecoded = img.bakeOrientation(decoded);
+        }
+      } catch (_) {}
+
+      if (primaryDecoded != null &&
+          primaryDecoded.width < primaryDecoded.height * 0.90) {
+        // Fallback portrait photo (crop did not trigger): inspect OCR text direction to rotate 90°/270°
+        final firstPass = await evaluatePassOnly(primaryImage);
+        final double tilt = _estimateKtpTiltDegrees(firstPass.rt);
+        final int snapDeg = tilt >= 45.0
+            ? 270
+            : (tilt <= -45.0 ? 90 : (tilt.abs() >= 135.0 ? 180 : 270));
+        orientNotes.add(
+            'portrait fallback tilt=${tilt.toStringAsFixed(1)}° -> rot $snapDeg°');
+        final File? rotFile =
+            await DocumentCropper.createRotatedCopy(primaryImage, snapDeg);
+        if (rotFile != null) {
+          tempFiles.add(rotFile);
+          activePrimary = rotFile;
+          selectedOrientDeg = (selectedOrientDeg + snapDeg) % 360;
+          try {
+            final b = await rotFile.readAsBytes();
+            final d = img.decodeImage(b);
+            if (d != null) primaryDecoded = d;
+          } catch (_) {}
+        } else {
+          // Only record portrait raw pass if rotation failed
+          recordCandidate(primaryImage, firstPass.model);
+        }
       }
 
-      if (seenPaths.contains(originalImage.path) == false) {
-        await addPass(originalImage);
+      double imgHeight = primaryDecoded?.height.toDouble() ?? 0.0;
+      String pasfotoSide = 'unknown';
+      if (primaryDecoded != null &&
+          primaryDecoded.width >= primaryDecoded.height * 0.90) {
+        pasfotoSide =
+            KtpVisualDetector.analyzeUprightVsInvertedVisual(primaryDecoded)
+                .pasfotoSide;
+      }
+      orientNotes.add('pasfoto=$pasfotoSide');
+
+      // Arbitrate 0° vs 180° in isolation and record ONLY the winning upright candidate
+      // so inverted OCR noise never pollutes pickBestAndMerge.
+      final File candidateZero = activePrimary;
+      if (pasfotoSide == 'left') {
+        final File? flippedFirst =
+            await DocumentCropper.createRotatedCopy(candidateZero, 180);
+        if (flippedFirst != null) {
+          tempFiles.add(flippedFirst);
+          final pass180 = await evaluatePassOnly(flippedFirst);
+          final eval180 = scoreKtpOrientationCandidate(
+            pass180.rt,
+            pass180.model,
+            imageHeight: imgHeight,
+          );
+          if (eval180.isDecisivelyUpright) {
+            activePrimary = flippedFirst;
+            selectedOrientDeg = (selectedOrientDeg + 180) % 360;
+            recordCandidate(flippedFirst, pass180.model);
+            orientNotes.add('flipped 180° (decisive score=${eval180.score})');
+          } else {
+            final pass0 = await evaluatePassOnly(candidateZero);
+            final choice = selectBestKtpOrientationCandidate(
+              zeroRecognized: pass0.rt,
+              zeroModel: pass0.model,
+              flippedRecognized: pass180.rt,
+              flippedModel: pass180.model,
+              imageHeight: imgHeight,
+            );
+            orientNotes.add('dual 0/180 -> chose $choice°');
+            if (choice == '180') {
+              activePrimary = flippedFirst;
+              selectedOrientDeg = (selectedOrientDeg + 180) % 360;
+              recordCandidate(flippedFirst, pass180.model);
+            } else {
+              recordCandidate(candidateZero, pass0.model);
+            }
+          }
+        }
+      }
+
+      if (!seenPaths.contains(activePrimary.path)) {
+        final pass0 = await evaluatePassOnly(activePrimary);
+        final eval0 = scoreKtpOrientationCandidate(
+          pass0.rt,
+          pass0.model,
+          imageHeight: imgHeight,
+        );
+        final bool skipDualForConfidentRight = pasfotoSide == 'right' &&
+            !eval0.looksInverted &&
+            eval0.keywords >= 4 &&
+            ((pass0.model.nik != null && pass0.model.nik!.isPlausibleNik) ||
+                pass0.model.birthDay != null);
+
+        if (eval0.isDecisivelyUpright || skipDualForConfidentRight) {
+          recordCandidate(activePrimary, pass0.model);
+          orientNotes.add('kept 0° (score=${eval0.score}, fastUpright=true)');
+        } else {
+          final File? flipped =
+              await DocumentCropper.createRotatedCopy(activePrimary, 180);
+          if (flipped != null) {
+            tempFiles.add(flipped);
+            final pass180 = await evaluatePassOnly(flipped);
+            final choice = selectBestKtpOrientationCandidate(
+              zeroRecognized: pass0.rt,
+              zeroModel: pass0.model,
+              flippedRecognized: pass180.rt,
+              flippedModel: pass180.model,
+              imageHeight: imgHeight,
+            );
+            orientNotes.add('dual 0/180 -> chose $choice°');
+            if (choice == '180') {
+              activePrimary = flipped;
+              selectedOrientDeg = (selectedOrientDeg + 180) % 360;
+              recordCandidate(flipped, pass180.model);
+            } else {
+              recordCandidate(activePrimary, pass0.model);
+            }
+          } else {
+            recordCandidate(activePrimary, pass0.model);
+          }
+        }
+      }
+
+      var merged = pickBestAndMerge(candidates);
+      if (_isDetailedKtpComplete(merged, options: options)) {
+        if (keepFinalOrientedFile) {
+          tempFiles.removeWhere((f) => f.path == activePrimary.path);
+        }
+        return (
+          model: merged,
+          ocrInputFile: activePrimary,
+          selectedOrientDeg: selectedOrientDeg,
+          orientationNote: orientNotes.join('; '),
+        );
+      }
+
+      // Skip lower-res/uncropped originalImage when rectified activePrimary already
+      // captured a plausible NIK + core identity structure, saving a redundant pass.
+      final bool primaryHasStrongStructure =
+          activePrimary.path != originalImage.path &&
+              merged.nik != null &&
+              merged.nik!.isPlausibleNik &&
+              merged.isStructurallyValid &&
+              _countKtpKeywords(merged.rawText ?? '') >= 5;
+
+      if (!primaryHasStrongStructure &&
+          !seenPaths.contains(originalImage.path)) {
+        File origFallbackFile = originalImage;
+        if (activePrimary.path != originalImage.path &&
+            selectedOrientDeg != 0) {
+          img.Image? origDecoded;
+          try {
+            final b = await originalImage.readAsBytes();
+            final d = img.decodeImage(b);
+            if (d != null) origDecoded = img.bakeOrientation(d);
+          } catch (_) {}
+          if (origDecoded != null &&
+              origDecoded.width < origDecoded.height * 0.90) {
+            final rotatedOrig = await DocumentCropper.createRotatedCopy(
+                originalImage, selectedOrientDeg);
+            if (rotatedOrig != null) {
+              tempFiles.add(rotatedOrig);
+              origFallbackFile = rotatedOrig;
+            }
+          }
+        }
+        await addPass(origFallbackFile);
         merged = pickBestAndMerge(candidates);
         if (_isDetailedKtpComplete(merged, options: options)) {
-          return merged;
+          if (keepFinalOrientedFile) {
+            tempFiles.removeWhere((f) => f.path == activePrimary.path);
+          }
+          return (
+            model: merged,
+            ocrInputFile: activePrimary,
+            selectedOrientDeg: selectedOrientDeg,
+            orientationNote: orientNotes.join('; '),
+          );
         }
       }
 
@@ -3183,21 +4071,81 @@ class KtpExtractor {
         await addPass(secondaryImage);
         merged = pickBestAndMerge(candidates);
         if (_isDetailedKtpComplete(merged, options: options)) {
-          return merged;
+          if (keepFinalOrientedFile) {
+            tempFiles.removeWhere((f) => f.path == activePrimary.path);
+          }
+          return (
+            model: merged,
+            ocrInputFile: activePrimary,
+            selectedOrientDeg: selectedOrientDeg,
+            orientationNote: orientNotes.join('; '),
+          );
         }
       }
 
-      // Zoomed multi-band KTP OCR pass (similar to zoomed KK table passes)
-      File zoomSource = primaryImage;
+      // Select highest-retention zoom source (preferring upright activePrimary on ties):
+      // never slice a clipped crop when another candidate captured more card text/NIK.
+      final sortedRecords = List.of(passRecords)
+        ..sort((a, b) {
+          if (a.hasNik != b.hasNik) return a.hasNik ? -1 : 1;
+          final rankCmp = b.rank.compareTo(a.rank);
+          if (rankCmp != 0) return rankCmp;
+          final kwCmp = b.keywords.compareTo(a.keywords);
+          if (kwCmp != 0) return kwCmp;
+          if (a.file.path == activePrimary.path) return -1;
+          if (b.file.path == activePrimary.path) return 1;
+          return 0;
+        });
+      File zoomSource = sortedRecords.first.file;
+
+      // Targeted zoom bands: only run the band(s) needed for missing/weak fields
+      final bool missingUpper = merged.nik == null ||
+          !merged.nik!.isPlausibleNik ||
+          !_isReadableTextField(merged.name, minLen: 2) ||
+          !_isReadableTextField(merged.placeBirth, minLen: 2) ||
+          !_isValidBirthDate(merged.birthDay) ||
+          (merged.gender != 'LAKI-LAKI' && merged.gender != 'PEREMPUAN') ||
+          !_isReadableTextField(merged.province, minLen: 3) ||
+          _isInvalidCityValue(merged.city);
+
+      final bool missingLower =
+          !_isReadableTextField(merged.address, minLen: 3) ||
+              !_isValidRtRwPart(merged.rt) ||
+              !_isValidRtRwPart(merged.rw) ||
+              !_isReadableTextField(merged.subDistrict, minLen: 3) ||
+              !_isReadableTextField(merged.district, minLen: 3) ||
+              merged.religion == null ||
+              merged.marital == null ||
+              merged.occupation == null ||
+              merged.nationality == null ||
+              merged.validUntil == null;
+
+      final List<String> targetTags = [];
+      if (missingUpper && missingLower) {
+        targetTags.addAll(['text_col', 'upper', 'lower']);
+      } else if (missingUpper) {
+        targetTags.add('upper');
+      } else if (missingLower) {
+        targetTags.add('lower');
+      } else {
+        targetTags.add('text_col');
+      }
+
       List<File> zoomedBands = await DocumentCropper.createZoomedKtpBands(
         zoomSource,
+        onlyTags: targetTags,
       );
-      if (zoomedBands.isEmpty &&
-          secondaryImage != null &&
-          secondaryImage.path != zoomSource.path) {
-        zoomedBands = await DocumentCropper.createZoomedKtpBands(
-          secondaryImage,
-        );
+      if (zoomedBands.isEmpty) {
+        for (final rec in sortedRecords.skip(1)) {
+          zoomedBands = await DocumentCropper.createZoomedKtpBands(
+            rec.file,
+            onlyTags: targetTags,
+          );
+          if (zoomedBands.isNotEmpty) {
+            zoomSource = rec.file;
+            break;
+          }
+        }
       }
       if (zoomedBands.isEmpty) {
         final File? rectifiedCard = await DocumentCropper.cropDocument(
@@ -3208,14 +4156,8 @@ class KtpExtractor {
           tempFiles.add(rectifiedCard);
           zoomedBands = await DocumentCropper.createZoomedKtpBands(
             rectifiedCard,
+            onlyTags: targetTags,
           );
-        }
-      }
-      if (zoomedBands.isEmpty) {
-        final File? enhancedCopy =
-            await DocumentCropper.createEnhancedOcrCopy(primaryImage);
-        if (enhancedCopy != null) {
-          zoomedBands = [enhancedCopy];
         }
       }
 
@@ -3225,11 +4167,57 @@ class KtpExtractor {
         await addPass(bandFile);
         merged = pickBestAndMerge(candidates);
         if (_isDetailedKtpComplete(merged, options: options)) {
-          return merged;
+          if (keepFinalOrientedFile) {
+            tempFiles.removeWhere((f) => f.path == activePrimary.path);
+          }
+          return (
+            model: merged,
+            ocrInputFile: activePrimary,
+            selectedOrientDeg: selectedOrientDeg,
+            orientationNote: orientNotes.join('; '),
+          );
         }
       }
 
-      return merged;
+      // Run high-contrast grayscale rescue ONLY when critical fields remain missing or low text confidence
+      final bool stillMissingCritical = merged.nik == null ||
+          !merged.nik!.isPlausibleNik ||
+          !merged.isStructurallyValid ||
+          !_isReadableTextField(merged.address, minLen: 3) ||
+          !_isValidRtRwPart(merged.rt) ||
+          !_isValidRtRwPart(merged.rw) ||
+          (merged.textConfidence > 0 && merged.textConfidence < 0.62);
+
+      if (stillMissingCritical) {
+        final grayBands = await DocumentCropper.createZoomedKtpBands(
+          zoomSource,
+          onlyTags: const ['gray_enh'],
+        );
+        tempFiles.addAll(grayBands);
+        for (final grayFile in grayBands) {
+          await addPass(grayFile);
+          merged = pickBestAndMerge(candidates);
+        }
+        if (grayBands.isEmpty) {
+          final File? enhancedCopy =
+              await DocumentCropper.createEnhancedOcrCopy(zoomSource);
+          if (enhancedCopy != null) {
+            tempFiles.add(enhancedCopy);
+            await addPass(enhancedCopy);
+            merged = pickBestAndMerge(candidates);
+          }
+        }
+      }
+
+      if (keepFinalOrientedFile) {
+        tempFiles.removeWhere((f) => f.path == activePrimary.path);
+      }
+      return (
+        model: merged,
+        ocrInputFile: activePrimary,
+        selectedOrientDeg: selectedOrientDeg,
+        orientationNote: orientNotes.join('; '),
+      );
     } finally {
       for (final f in tempFiles) {
         try {

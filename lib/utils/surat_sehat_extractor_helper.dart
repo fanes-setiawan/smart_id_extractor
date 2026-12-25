@@ -55,8 +55,7 @@ class SuratSehatExtractorHelper {
     RecognizedText? recognizedText,
   }) {
     final String upper = rawText.toUpperCase();
-    final String compactText =
-        rawText.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final String compactText = rawText.replaceAll(RegExp(r'\s+'), ' ').trim();
 
     if (options.simpleKeywordMode) {
       final List<String> missing = [];

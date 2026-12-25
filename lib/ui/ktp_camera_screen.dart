@@ -13,6 +13,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../ktp_extractor.dart';
 import '../utils/camera_lifecycle_coordinator.dart';
+import '../utils/ktp_quality_diagnostics.dart';
 import '../utils/utils.dart';
 
 /// A full-screen live camera view with smart KTP card frame overlay,
@@ -76,6 +77,7 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
 
   bool _isCapturing = false;
   bool _isDisposed = false;
+  int _scanEpoch = 0;
   bool _cameraPermissionDenied = false;
   bool _cameraPermissionPermanentlyDenied = false;
   File? _capturedFreezeFile;
@@ -272,6 +274,80 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
     return;
   }
 
+  Future<void> _processAndValidateKtpFile({
+    required String source,
+    required File candidateImage,
+    required File originalFile,
+    required int scanId,
+  }) async {
+    final KtpCropResult cropResult =
+        await KtpExtractor.detectAndCropKtp(candidateImage);
+    final File? rectifiedCrop = cropResult.croppedFile;
+    final File finalImage = rectifiedCrop ?? candidateImage;
+
+    final KtpModel model = await _extractWithFallback(
+      primaryImage: finalImage,
+      secondaryImage: (rectifiedCrop != null &&
+              candidateImage.path != originalFile.path &&
+              candidateImage.path != finalImage.path)
+          ? candidateImage
+          : null,
+      originalImage: originalFile,
+    );
+
+    final KtpImageQualityMetrics qualityMetrics =
+        await KtpQualityDiagnostics.inspectFile(finalImage);
+    final validation = KtpExtractor.validateKtpReadability(model);
+    KtpQualityDiagnostics.logFrameTelemetry(
+      source: source,
+      imageMetrics: qualityMetrics,
+      cropResult: cropResult,
+      model: model,
+      readability: validation,
+    );
+
+    if (!mounted || _isDisposed || scanId != _scanEpoch) {
+      return;
+    }
+
+    final File? photoFile = await KtpExtractor.cropKtpPhotoFile(finalImage);
+    if (!mounted || _isDisposed || scanId != _scanEpoch) {
+      return;
+    }
+
+    if (!validation.isValid) {
+      setState(() {
+        _isCapturing = false;
+        _capturedFreezeFile = null;
+      });
+      showCustomSnackBar(
+        context,
+        validation.errorMessage ??
+            'Foto KTP Anda kurang jelas sehingga teks tidak terbaca utuh. Ulangi dengan cahaya terang & fokus.',
+      );
+      if (widget.autoCapture &&
+          _controller != null &&
+          _controller!.value.isInitialized &&
+          !_controller!.value.isStreamingImages) {
+        _startImageStream();
+      }
+      return;
+    }
+
+    // Ensure no stale error snackbar from an earlier failed frame stays visible.
+    ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+    final result = KtpCameraResult(
+      model: model,
+      imageFile: finalImage,
+      photoFile: photoFile,
+    );
+    if (widget.onSuccess != null) {
+      widget.onSuccess!(result);
+    } else {
+      Navigator.of(context).pop(result);
+    }
+  }
+
   Future<void> _triggerCapture({bool isAuto = false}) async {
     final controller = _controller;
     if (_isCapturing ||
@@ -281,7 +357,9 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
       return;
     }
 
+    final int scanId = ++_scanEpoch;
     _isCapturing = true;
+    ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
 
     if (mounted) {
       setState(() {});
@@ -296,87 +374,52 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
 
       if (_controller == null ||
           !_controller!.value.isInitialized ||
-          _isDisposed) {
-        if (mounted) {
+          _isDisposed ||
+          scanId != _scanEpoch) {
+        if (mounted && scanId == _scanEpoch) {
           setState(() {
             _isCapturing = false;
           });
         }
         return;
       }
+
+      // Re-trigger focus cleanly before taking picture so close-up KTP text is crisp
+      try {
+        await controller.setFocusMode(FocusMode.auto);
+        await controller.setFocusPoint(const Offset(0.5, 0.5));
+      } catch (_) {}
 
       final XFile picture = await controller.takePicture();
       HapticFeedback.heavyImpact();
       final File originalFile = File(picture.path);
 
       // Immediately freeze the captured frame so moving the camera doesn't change what's on screen
-      if (mounted) {
+      if (mounted && !_isDisposed && scanId == _scanEpoch) {
         setState(() {
           _capturedFreezeFile = originalFile;
         });
       }
 
+      // Use a generous 10% viewport bleed so preview/capture aspect ratios or slight tilt
+      // never clip card edges, then run the exact same unified card crop/deskew pipeline as Gallery.
       final double cardWidth = 358.w;
       final double cardHeight = cardWidth / 1.5858;
       final File? frameCrop = await cropCameraViewport(
         imageFile: originalFile,
         screenSize: Size(cardWidth, cardHeight),
         viewportRect: Rect.fromLTWH(0, 0, cardWidth, cardHeight),
-        bleedFraction: 0.03,
+        bleedFraction: 0.10,
       );
 
-      final File? objectCroppedFile =
-          await KtpExtractor.cropImageForKtp(originalFile);
-
-      final File finalImage = frameCrop ?? objectCroppedFile ?? originalFile;
-
-      final KtpModel model = await _extractWithFallback(
-        primaryImage: finalImage,
-        secondaryImage:
-            objectCroppedFile != null && objectCroppedFile.path != finalImage.path
-                ? objectCroppedFile
-                : null,
-        originalImage: originalFile,
+      await _processAndValidateKtpFile(
+        source: 'camera',
+        candidateImage: frameCrop ?? originalFile,
+        originalFile: originalFile,
+        scanId: scanId,
       );
-
-      final File? photoFile = await KtpExtractor.cropKtpPhotoFile(finalImage);
-
-      final validation = KtpExtractor.validateKtpReadability(model);
-      if (!validation.isValid) {
-        if (mounted && !_isDisposed) {
-          setState(() {
-            _isCapturing = false;
-            _capturedFreezeFile = null;
-          });
-          showCustomSnackBar(
-            context,
-            validation.errorMessage ??
-                'Foto KTP Anda kurang jelas sehingga teks tidak terbaca utuh. Ulangi dengan cahaya terang & fokus.',
-          );
-          if (widget.autoCapture &&
-              _controller != null &&
-              _controller!.value.isInitialized &&
-              !_controller!.value.isStreamingImages) {
-            _startImageStream();
-          }
-        }
-        return;
-      }
-
-      if (mounted) {
-        final result = KtpCameraResult(
-          model: model,
-          imageFile: finalImage,
-          photoFile: photoFile,
-        );
-        if (widget.onSuccess != null) {
-          widget.onSuccess!(result);
-        } else {
-          Navigator.of(context).pop(result);
-        }
-      }
     } catch (e) {
-      if (mounted && !_isDisposed) {
+      if (mounted && !_isDisposed && scanId == _scanEpoch) {
         setState(() {
           _isCapturing = false;
           _capturedFreezeFile = null;
@@ -398,6 +441,9 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
   Future<void> _pickFromGallery() async {
     if (_isCapturing || _isDisposed) return;
 
+    // Clear any stale validation snackbar from a previous capture before picking.
+    ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+
     // Temporarily pause streaming if active so camera doesn't run in background
     if (_controller != null && _controller!.value.isInitialized) {
       try {
@@ -407,6 +453,7 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
       } catch (_) {}
     }
 
+    int? scanId;
     try {
       final picker = ImagePicker();
       final XFile? pickedFile = await picker.pickImage(
@@ -429,6 +476,7 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
         return;
       }
 
+      scanId = ++_scanEpoch;
       _isCapturing = true;
       HapticFeedback.mediumImpact();
 
@@ -437,55 +485,14 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
       }
 
       final File originalFile = File(pickedFile.path);
-
-      // Crop KTP object using smart object detector / deskew
-      final File? croppedFile =
-          await KtpExtractor.cropImageForKtp(originalFile);
-
-      final File finalImage = croppedFile ?? originalFile;
-      final KtpModel model = await _extractWithFallback(
-        primaryImage: finalImage,
-        originalImage: originalFile,
+      await _processAndValidateKtpFile(
+        source: 'gallery',
+        candidateImage: originalFile,
+        originalFile: originalFile,
+        scanId: scanId,
       );
-
-      final File? photoFile = await KtpExtractor.cropKtpPhotoFile(finalImage);
-
-      final validation = KtpExtractor.validateKtpReadability(model);
-      if (!validation.isValid) {
-        if (mounted && !_isDisposed) {
-          setState(() {
-            _isCapturing = false;
-            _capturedFreezeFile = null;
-          });
-          showCustomSnackBar(
-            context,
-            validation.errorMessage ??
-                'Foto KTP Anda kurang jelas sehingga teks tidak terbaca utuh. Ulangi dengan cahaya terang & fokus.',
-          );
-          if (widget.autoCapture &&
-              _controller != null &&
-              _controller!.value.isInitialized &&
-              !_controller!.value.isStreamingImages) {
-            _startImageStream();
-          }
-        }
-        return;
-      }
-
-      if (mounted) {
-        final result = KtpCameraResult(
-          model: model,
-          imageFile: finalImage,
-          photoFile: photoFile,
-        );
-        if (widget.onSuccess != null) {
-          widget.onSuccess!(result);
-        } else {
-          Navigator.of(context).pop(result);
-        }
-      }
     } catch (e) {
-      if (mounted && !_isDisposed) {
+      if (mounted && !_isDisposed && (scanId == null || scanId == _scanEpoch)) {
         setState(() {
           _isCapturing = false;
           _capturedFreezeFile = null;
