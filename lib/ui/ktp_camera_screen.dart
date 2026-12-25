@@ -13,6 +13,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../ktp_extractor.dart';
 import '../utils/camera_lifecycle_coordinator.dart';
+import '../utils/ktp_live_tracker.dart';
 import '../utils/ktp_quality_diagnostics.dart';
 import '../utils/utils.dart';
 
@@ -84,6 +85,9 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
 
   late AnimationController _laserAnimationController;
   late Animation<double> _laserAnimation;
+  final KtpLiveTracker _liveTracker = KtpLiveTracker();
+  Size _latestViewfinderSize = const Size(358, 226);
+  Size _latestPreviewBoxSize = const Size(720, 1280);
 
   @override
   void initState() {
@@ -113,6 +117,7 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
 
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused) {
+      _liveTracker.reset();
       final CameraController? cameraController = _controller;
       _controller = null;
       if (mounted) {
@@ -269,9 +274,35 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
   }
 
   void _startImageStream() {
-    // Keep frame fixed/static (tidak mencari KTP kemana-mana)
-    // Pengguna memposisikan KTP sendiri tepat ke dalam frame bingkai
-    return;
+    final controller = _controller;
+    if (_isDisposed ||
+        controller == null ||
+        !controller.value.isInitialized ||
+        controller.value.isStreamingImages ||
+        _cameraIndex < 0 ||
+        _cameraIndex >= _cameras.length) {
+      return;
+    }
+
+    final CameraDescription activeCamera = _cameras[_cameraIndex];
+    try {
+      controller.startImageStream((CameraImage image) {
+        if (_isDisposed ||
+            !mounted ||
+            _isCapturing ||
+            _capturedFreezeFile != null ||
+            _controller != controller) {
+          return;
+        }
+        _liveTracker.processFrame(
+          image: image,
+          camera: activeCamera,
+          deviceOrientation: controller.value.deviceOrientation,
+          viewfinderSize: _latestViewfinderSize,
+          previewBoxSize: _latestPreviewBoxSize,
+        );
+      });
+    } catch (_) {}
   }
 
   Future<void> _processAndValidateKtpFile({
@@ -325,8 +356,7 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
         validation.errorMessage ??
             'Foto KTP Anda kurang jelas sehingga teks tidak terbaca utuh. Ulangi dengan cahaya terang & fokus.',
       );
-      if (widget.autoCapture &&
-          _controller != null &&
+      if (_controller != null &&
           _controller!.value.isInitialized &&
           !_controller!.value.isStreamingImages) {
         _startImageStream();
@@ -359,6 +389,7 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
 
     final int scanId = ++_scanEpoch;
     _isCapturing = true;
+    _liveTracker.reset();
     ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
 
     if (mounted) {
@@ -428,8 +459,7 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
           context,
           'Terjadi kesalahan saat memproses gambar e-KTP. Silakan coba lagi.',
         );
-        if (widget.autoCapture &&
-            _controller != null &&
+        if (_controller != null &&
             _controller!.value.isInitialized &&
             !_controller!.value.isStreamingImages) {
           _startImageStream();
@@ -445,6 +475,7 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
     ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
 
     // Temporarily pause streaming if active so camera doesn't run in background
+    _liveTracker.reset();
     if (_controller != null && _controller!.value.isInitialized) {
       try {
         if (_controller!.value.isStreamingImages) {
@@ -469,8 +500,7 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
         // If camera was disposed while gallery was open, reinitialize it
         if (_controller == null || !_controller!.value.isInitialized) {
           _initCamera();
-        } else if (widget.autoCapture &&
-            !_controller!.value.isStreamingImages) {
+        } else if (!_controller!.value.isStreamingImages) {
           _startImageStream();
         }
         return;
@@ -501,8 +531,7 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
           context,
           'Terjadi kesalahan saat memproses gambar e-KTP. Silakan coba lagi.',
         );
-        if (widget.autoCapture &&
-            _controller != null &&
+        if (_controller != null &&
             _controller!.value.isInitialized &&
             !_controller!.value.isStreamingImages) {
           _startImageStream();
@@ -516,6 +545,7 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
     _isDisposed = true;
     WidgetsBinding.instance.removeObserver(this);
     _laserAnimationController.dispose();
+    _liveTracker.dispose();
     final controller = _controller;
     _controller = null;
     CameraLifecycleCoordinator.release(controller);
@@ -524,8 +554,18 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
 
   @override
   Widget build(BuildContext context) {
-    final double cardWidth = 358.w;
+    final bool isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    final double cardWidth = isLandscape ? 320.0 : 358.w;
     final double cardHeight = cardWidth / 1.5858;
+    final Size? rawPreviewSize = _controller?.value.previewSize;
+    final Size previewBoxSize = rawPreviewSize == null
+        ? Size(cardWidth, cardHeight)
+        : (isLandscape
+            ? rawPreviewSize
+            : Size(rawPreviewSize.height, rawPreviewSize.width));
+    _latestViewfinderSize = Size(cardWidth, cardHeight);
+    _latestPreviewBoxSize = previewBoxSize;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF9F9FF),
@@ -675,14 +715,8 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
                                               child: FittedBox(
                                                 fit: BoxFit.cover,
                                                 child: SizedBox(
-                                                  width: _controller!
-                                                          .value
-                                                          .previewSize
-                                                          ?.height ??
-                                                      cardWidth,
-                                                  height: _controller!.value
-                                                          .previewSize?.width ??
-                                                      cardHeight,
+                                                  width: previewBoxSize.width,
+                                                  height: previewBoxSize.height,
                                                   child: CameraPreview(
                                                       _controller!),
                                                 ),
@@ -800,28 +834,71 @@ class _KtpCameraScreenState extends State<KtpCameraScreen>
                                   if (!_cameraPermissionDenied)
                                     IgnorePointer(
                                       child: AnimatedBuilder(
-                                        animation: _laserAnimation,
+                                        animation: Listenable.merge([
+                                          _laserAnimation,
+                                          _liveTracker.listenable,
+                                        ]),
                                         builder: (context, child) {
                                           final bool isCameraActive =
                                               _controller != null &&
                                                   _controller!
                                                       .value.isInitialized &&
-                                                  !_isDisposed;
+                                                  !_isDisposed &&
+                                                  _capturedFreezeFile == null;
+                                          final snap = _liveTracker.snapshot;
+                                          final CardCorners? trackedCorners =
+                                              isCameraActive
+                                                  ? _liveTracker
+                                                      .interpolatedCorners()
+                                                  : null;
+                                          final KtpTrackingStatus activeStatus =
+                                              isCameraActive
+                                                  ? snap.status
+                                                  : KtpTrackingStatus.searching;
                                           return CustomPaint(
                                             size: Size(cardWidth, cardHeight),
                                             painter:
                                                 _KtpCardWatermarkAndGuidePainter(
                                               laserProgress:
                                                   _laserAnimation.value,
-                                              isLocked: false,
+                                              isLocked: activeStatus ==
+                                                  KtpTrackingStatus.locked,
                                               focusProgress: 0.0,
-                                              showWatermark: !isCameraActive,
+                                              showWatermark: !isCameraActive &&
+                                                  _capturedFreezeFile == null,
                                               showLaser: widget.autoCapture &&
-                                                  isCameraActive,
+                                                  isCameraActive &&
+                                                  activeStatus !=
+                                                      KtpTrackingStatus.locked,
                                               cornerRadius: 20.r,
+                                              trackedCorners: trackedCorners,
+                                              trackingStatus: activeStatus,
                                             ),
                                           );
                                         },
+                                      ),
+                                    ),
+
+                                  // 3c. Stabilized tracking badge
+                                  if (!_cameraPermissionDenied &&
+                                      _capturedFreezeFile == null)
+                                    Positioned(
+                                      top: 10.h,
+                                      left: 0,
+                                      right: 0,
+                                      child: IgnorePointer(
+                                        child: ValueListenableBuilder<
+                                            KtpTrackingSnapshot>(
+                                          valueListenable:
+                                              _liveTracker.listenable,
+                                          builder: (context, snap, _) {
+                                            return Center(
+                                              child: KtpTrackingStatusBadge(
+                                                status: snap.status,
+                                              ),
+                                            );
+                                          },
+                                        ),
                                       ),
                                     ),
                                 ],
@@ -1197,6 +1274,8 @@ class _KtpCardWatermarkAndGuidePainter extends CustomPainter {
   final bool showWatermark;
   final bool showLaser;
   final double cornerRadius;
+  final CardCorners? trackedCorners;
+  final KtpTrackingStatus trackingStatus;
 
   _KtpCardWatermarkAndGuidePainter({
     required this.laserProgress,
@@ -1205,6 +1284,8 @@ class _KtpCardWatermarkAndGuidePainter extends CustomPainter {
     this.showWatermark = false,
     this.showLaser = true,
     this.cornerRadius = 20.0,
+    this.trackedCorners,
+    this.trackingStatus = KtpTrackingStatus.searching,
   });
 
   @override
@@ -1395,53 +1476,58 @@ class _KtpCardWatermarkAndGuidePainter extends CustomPainter {
       );
     }
 
-    // 7. Live KTP Photo Target Box (Kotak target posisi foto KTP di sisi kanan)
-    // Ukuran diperkecil agar pas dan proporsional dengan pasfoto fisik e-KTP
-    final double livePhotoWidth = size.width * 0.200;
-    final double livePhotoHeight = size.height * 0.400;
-    final double livePhotoLeft = size.width * 0.715;
-    final double livePhotoTop = size.height * 0.300;
+    final bool hasTrackedQuad =
+        trackingStatus != KtpTrackingStatus.searching && trackedCorners != null;
 
-    final RRect livePhotoRRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(
-          livePhotoLeft, livePhotoTop, livePhotoWidth, livePhotoHeight),
-      Radius.circular(8.0 * (cornerRadius / 20.0)),
-    );
+    // 7. Live KTP Photo Target Box (tampil hanya saat searching / belum terdeteksi)
+    if (!hasTrackedQuad) {
+      // Ukuran diperkecil agar pas dan proporsional dengan pasfoto fisik e-KTP
+      final double livePhotoWidth = size.width * 0.200;
+      final double livePhotoHeight = size.height * 0.400;
+      final double livePhotoLeft = size.width * 0.715;
+      final double livePhotoTop = size.height * 0.300;
 
-    // Glowing subtle target border
-    final Paint photoBoxBorder = Paint()
-      ..color = const Color(0xFFFD990F).withOpacity(0.65)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6 * (cornerRadius / 20.0);
-    canvas.drawRRect(livePhotoRRect, photoBoxBorder);
-
-    // Subtle translucent background tint
-    final Paint photoBoxBg = Paint()
-      ..color = Colors.white.withOpacity(0.06)
-      ..style = PaintingStyle.fill;
-    canvas.drawRRect(livePhotoRRect, photoBoxBg);
-
-    // Minimal user avatar watermark in center of photo box
-    final double photoCenterX = livePhotoLeft + (livePhotoWidth / 2.0);
-    final double photoCenterY = livePhotoTop + (livePhotoHeight * 0.38);
-    final Paint userSilhouettePaint = Paint()
-      ..color = const Color(0xFFFD990F).withOpacity(0.45)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4;
-    canvas.drawCircle(
-        Offset(photoCenterX, photoCenterY), 8.0, userSilhouettePaint);
-
-    final Path userSilhouetteBody = Path()
-      ..addArc(
-        Rect.fromCenter(
-          center: Offset(photoCenterX, photoCenterY + 14.0),
-          width: 18,
-          height: 13,
-        ),
-        pi,
-        pi,
+      final RRect livePhotoRRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+            livePhotoLeft, livePhotoTop, livePhotoWidth, livePhotoHeight),
+        Radius.circular(8.0 * (cornerRadius / 20.0)),
       );
-    canvas.drawPath(userSilhouetteBody, userSilhouettePaint);
+
+      // Glowing subtle target border
+      final Paint photoBoxBorder = Paint()
+        ..color = const Color(0xFFFD990F).withOpacity(0.65)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6 * (cornerRadius / 20.0);
+      canvas.drawRRect(livePhotoRRect, photoBoxBorder);
+
+      // Subtle translucent background tint
+      final Paint photoBoxBg = Paint()
+        ..color = Colors.white.withOpacity(0.06)
+        ..style = PaintingStyle.fill;
+      canvas.drawRRect(livePhotoRRect, photoBoxBg);
+
+      // Minimal user avatar watermark in center of photo box
+      final double photoCenterX = livePhotoLeft + (livePhotoWidth / 2.0);
+      final double photoCenterY = livePhotoTop + (livePhotoHeight * 0.38);
+      final Paint userSilhouettePaint = Paint()
+        ..color = const Color(0xFFFD990F).withOpacity(0.45)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4;
+      canvas.drawCircle(
+          Offset(photoCenterX, photoCenterY), 8.0, userSilhouettePaint);
+
+      final Path userSilhouetteBody = Path()
+        ..addArc(
+          Rect.fromCenter(
+            center: Offset(photoCenterX, photoCenterY + 14.0),
+            width: 18,
+            height: 13,
+          ),
+          pi,
+          pi,
+        );
+      canvas.drawPath(userSilhouetteBody, userSilhouettePaint);
+    }
 
     // 7. Glowing Orange Scanning Laser Line (Horizontal laser across the card)
     // Dibuat lebih tipis dan pudar/soft agar tidak mengganggu pandangan
@@ -1486,89 +1572,31 @@ class _KtpCardWatermarkAndGuidePainter extends CustomPainter {
       );
     }
 
-    // 8. High-visibility Orange Corner Brackets with Glow
-    _drawOrangeCornerBrackets(canvas, size);
-  }
-
-  void _drawOrangeCornerBrackets(Canvas canvas, Size size) {
-    final double padding = 12.0 * (cornerRadius / 20.0);
-    final double bracketLength = 24.0 * (cornerRadius / 20.0);
-    final double strokeW = 4.0 * (cornerRadius / 20.0);
-    final double r = 14.0 * (cornerRadius / 20.0);
-    final double offset = padding + (strokeW / 2);
-    final double arcR = r - (strokeW / 2);
-    const Color orangeColor = Color(0xFFFD990F);
-
-    final Paint glowPaint = Paint()
-      ..color = orangeColor.withOpacity(0.35)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeW + 4.0
-      ..strokeCap = StrokeCap.round;
-
-    final Paint cornerPaint = Paint()
-      ..color = orangeColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeW
-      ..strokeCap = StrokeCap.round;
-
-    void drawCorner(Path path) {
-      canvas.drawPath(path, glowPaint);
-      canvas.drawPath(path, cornerPaint);
+    // 8. High-visibility Orange Corner Brackets (dynamic KTP quad when tracked)
+    if (hasTrackedQuad) {
+      drawTrackedKtpQuadBrackets(
+        canvas,
+        trackedCorners!,
+        isLocked: isLocked || trackingStatus == KtpTrackingStatus.locked,
+        cornerRadius: cornerRadius,
+      );
+    } else {
+      drawStaticKtpCornerBrackets(
+        canvas,
+        size,
+        cornerRadius: cornerRadius,
+      );
     }
-
-    // Top-Left corner (diberi padding agar berada di dalam frame):
-    final Path tl = Path()
-      ..moveTo(offset, offset + r + bracketLength)
-      ..lineTo(offset, offset + r)
-      ..arcToPoint(
-        Offset(offset + r, offset),
-        radius: Radius.circular(arcR),
-        clockwise: true,
-      )
-      ..lineTo(offset + r + bracketLength, offset);
-    drawCorner(tl);
-
-    // Top-Right corner:
-    final Path tr = Path()
-      ..moveTo(size.width - offset - r - bracketLength, offset)
-      ..lineTo(size.width - offset - r, offset)
-      ..arcToPoint(
-        Offset(size.width - offset, offset + r),
-        radius: Radius.circular(arcR),
-        clockwise: true,
-      )
-      ..lineTo(size.width - offset, offset + r + bracketLength);
-    drawCorner(tr);
-
-    // Bottom-Left corner:
-    final Path bl = Path()
-      ..moveTo(offset, size.height - offset - r - bracketLength)
-      ..lineTo(offset, size.height - offset - r)
-      ..arcToPoint(
-        Offset(offset + r, size.height - offset),
-        radius: Radius.circular(arcR),
-        clockwise: false,
-      )
-      ..lineTo(offset + r + bracketLength, size.height - offset);
-    drawCorner(bl);
-
-    // Bottom-Right corner:
-    final Path br = Path()
-      ..moveTo(size.width - offset - r - bracketLength, size.height - offset)
-      ..lineTo(size.width - offset - r, size.height - offset)
-      ..arcToPoint(
-        Offset(size.width - offset, size.height - offset - r),
-        radius: Radius.circular(arcR),
-        clockwise: false,
-      )
-      ..lineTo(size.width - offset, size.height - offset - r - bracketLength);
-    drawCorner(br);
   }
 
   @override
   bool shouldRepaint(covariant _KtpCardWatermarkAndGuidePainter oldDelegate) {
     return oldDelegate.laserProgress != laserProgress ||
         oldDelegate.isLocked != isLocked ||
-        oldDelegate.focusProgress != focusProgress;
+        oldDelegate.focusProgress != focusProgress ||
+        oldDelegate.showWatermark != showWatermark ||
+        oldDelegate.showLaser != showLaser ||
+        oldDelegate.trackedCorners != trackedCorners ||
+        oldDelegate.trackingStatus != trackingStatus;
   }
 }

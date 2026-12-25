@@ -1172,7 +1172,7 @@ class _QuadOverlayPainter extends CustomPainter {
     final scrim = Path.combine(PathOperation.difference, outer, path);
     canvas.drawPath(
       scrim,
-      Paint()..color = Colors.black.withValues(alpha: 0.35),
+      Paint()..color = Colors.black.withAlpha(89),
     );
 
     canvas.drawPath(

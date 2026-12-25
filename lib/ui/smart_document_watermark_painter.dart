@@ -1,13 +1,17 @@
 // ignore_for_file: deprecated_member_use
 
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../models/smart_document_type.dart';
+import '../utils/ktp_live_tracker.dart';
+import '../utils/utils.dart';
 
-/// Custom painter for document viewfinders (KTP, KK, Surat Sehat).
+/// Custom painter for document viewfinders (KTP, SIM, Kartu Keluarga, Surat Sehat).
 /// Renders:
 /// - Rounded card boundary
-/// - Orange corner brackets (#FD990F)
+/// - Orange corner brackets (`#FD990F`) — static guide or real-time tracked KTP quad
 /// - Document-specific watermarks (KTP photo frame, KK document table, Surat Sehat medical certificate)
 /// - Scanning laser animation line
 class SmartDocumentWatermarkPainter extends CustomPainter {
@@ -16,6 +20,8 @@ class SmartDocumentWatermarkPainter extends CustomPainter {
   final bool showWatermark;
   final bool showLaser;
   final double cornerRadius;
+  final CardCorners? trackedCorners;
+  final KtpTrackingStatus trackingStatus;
 
   SmartDocumentWatermarkPainter({
     required this.documentType,
@@ -23,6 +29,8 @@ class SmartDocumentWatermarkPainter extends CustomPainter {
     this.showWatermark = true,
     this.showLaser = true,
     this.cornerRadius = 20.0,
+    this.trackedCorners,
+    this.trackingStatus = KtpTrackingStatus.searching,
   });
 
   @override
@@ -61,8 +69,23 @@ class SmartDocumentWatermarkPainter extends CustomPainter {
       _drawLaserLine(canvas, size);
     }
 
-    // High visibility glowing orange corner brackets
-    _drawOrangeCornerBrackets(canvas, size);
+    // High visibility glowing orange corner brackets (dynamic quad when KTP tracked)
+    if (documentType == SmartDocumentType.ktp &&
+        trackingStatus != KtpTrackingStatus.searching &&
+        trackedCorners != null) {
+      drawTrackedKtpQuadBrackets(
+        canvas,
+        trackedCorners!,
+        isLocked: trackingStatus == KtpTrackingStatus.locked,
+        cornerRadius: cornerRadius,
+      );
+    } else {
+      drawStaticKtpCornerBrackets(
+        canvas,
+        size,
+        cornerRadius: cornerRadius,
+      );
+    }
   }
 
   void _drawKtpWatermark(Canvas canvas, Size size, RRect rrect) {
@@ -737,86 +760,221 @@ class SmartDocumentWatermarkPainter extends CustomPainter {
         Offset(12, laserY), Offset(size.width - 12, laserY), laserLinePaint);
   }
 
-  void _drawOrangeCornerBrackets(Canvas canvas, Size size) {
-    final double padding = 12.0 * (cornerRadius / 20.0);
-    final double bracketLength = 24.0 * (cornerRadius / 20.0);
-    final double strokeW = 4.0 * (cornerRadius / 20.0);
-    final double r = 14.0 * (cornerRadius / 20.0);
-    final double offset = padding + (strokeW / 2);
-    final double arcR = r - (strokeW / 2);
-    const Color orangeColor = Color(0xFFFD990F);
-
-    final Paint glowPaint = Paint()
-      ..color = orangeColor.withOpacity(0.35)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeW + 4.0
-      ..strokeCap = StrokeCap.round;
-
-    final Paint cornerPaint = Paint()
-      ..color = orangeColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeW
-      ..strokeCap = StrokeCap.round;
-
-    void drawCorner(Path path) {
-      canvas.drawPath(path, glowPaint);
-      canvas.drawPath(path, cornerPaint);
-    }
-
-    // Top-Left corner:
-    final Path tl = Path()
-      ..moveTo(offset, offset + r + bracketLength)
-      ..lineTo(offset, offset + r)
-      ..arcToPoint(
-        Offset(offset + r, offset),
-        radius: Radius.circular(arcR),
-        clockwise: true,
-      )
-      ..lineTo(offset + r + bracketLength, offset);
-    drawCorner(tl);
-
-    // Top-Right corner:
-    final Path tr = Path()
-      ..moveTo(size.width - offset - r - bracketLength, offset)
-      ..lineTo(size.width - offset - r, offset)
-      ..arcToPoint(
-        Offset(size.width - offset, offset + r),
-        radius: Radius.circular(arcR),
-        clockwise: true,
-      )
-      ..lineTo(size.width - offset, offset + r + bracketLength);
-    drawCorner(tr);
-
-    // Bottom-Left corner:
-    final Path bl = Path()
-      ..moveTo(offset, size.height - offset - r - bracketLength)
-      ..lineTo(offset, size.height - offset - r)
-      ..arcToPoint(
-        Offset(offset + r, size.height - offset),
-        radius: Radius.circular(arcR),
-        clockwise: false,
-      )
-      ..lineTo(offset + r + bracketLength, size.height - offset);
-    drawCorner(bl);
-
-    // Bottom-Right corner:
-    final Path br = Path()
-      ..moveTo(size.width - offset - r - bracketLength, size.height - offset)
-      ..lineTo(size.width - offset - r, size.height - offset)
-      ..arcToPoint(
-        Offset(size.width - offset, size.height - offset - r),
-        radius: Radius.circular(arcR),
-        clockwise: false,
-      )
-      ..lineTo(size.width - offset, size.height - offset - r - bracketLength);
-    drawCorner(br);
-  }
-
   @override
   bool shouldRepaint(covariant SmartDocumentWatermarkPainter oldDelegate) {
     return oldDelegate.documentType != documentType ||
         oldDelegate.laserProgress != laserProgress ||
         oldDelegate.showWatermark != showWatermark ||
-        oldDelegate.showLaser != showLaser;
+        oldDelegate.showLaser != showLaser ||
+        oldDelegate.cornerRadius != cornerRadius ||
+        oldDelegate.trackedCorners != trackedCorners ||
+        oldDelegate.trackingStatus != trackingStatus;
+  }
+}
+
+/// Draws the default static amber/orange guide corner brackets inside [size].
+void drawStaticKtpCornerBrackets(
+  Canvas canvas,
+  Size size, {
+  double cornerRadius = 20.0,
+}) {
+  final double scale = cornerRadius / 20.0;
+  final double padding = 12.0 * scale;
+  final double bracketLength = 24.0 * scale;
+  final double strokeW = 4.0 * scale;
+  final double r = 14.0 * scale;
+  final double offset = padding + (strokeW / 2);
+  final double arcR = r - (strokeW / 2);
+  const Color orangeColor = Color(0xFFFD990F);
+
+  final Paint glowPaint = Paint()
+    ..color = orangeColor.withAlpha(89)
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = strokeW + 4.0
+    ..strokeCap = StrokeCap.round;
+
+  final Paint cornerPaint = Paint()
+    ..color = orangeColor
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = strokeW
+    ..strokeCap = StrokeCap.round;
+
+  void drawCorner(Path path) {
+    canvas.drawPath(path, glowPaint);
+    canvas.drawPath(path, cornerPaint);
+  }
+
+  final Path tl = Path()
+    ..moveTo(offset, offset + r + bracketLength)
+    ..lineTo(offset, offset + r)
+    ..arcToPoint(
+      Offset(offset + r, offset),
+      radius: Radius.circular(arcR),
+      clockwise: true,
+    )
+    ..lineTo(offset + r + bracketLength, offset);
+  drawCorner(tl);
+
+  final Path tr = Path()
+    ..moveTo(size.width - offset - r - bracketLength, offset)
+    ..lineTo(size.width - offset - r, offset)
+    ..arcToPoint(
+      Offset(size.width - offset, offset + r),
+      radius: Radius.circular(arcR),
+      clockwise: true,
+    )
+    ..lineTo(size.width - offset, offset + r + bracketLength);
+  drawCorner(tr);
+
+  final Path bl = Path()
+    ..moveTo(offset, size.height - offset - r - bracketLength)
+    ..lineTo(offset, size.height - offset - r)
+    ..arcToPoint(
+      Offset(offset + r, size.height - offset),
+      radius: Radius.circular(arcR),
+      clockwise: false,
+    )
+    ..lineTo(offset + r + bracketLength, size.height - offset);
+  drawCorner(bl);
+
+  final Path br = Path()
+    ..moveTo(size.width - offset - r - bracketLength, size.height - offset)
+    ..lineTo(size.width - offset - r, size.height - offset)
+    ..arcToPoint(
+      Offset(size.width - offset, size.height - offset - r),
+      radius: Radius.circular(arcR),
+      clockwise: false,
+    )
+    ..lineTo(size.width - offset, size.height - offset - r - bracketLength);
+  drawCorner(br);
+}
+
+/// Draws perspective-aware rounded L-shaped brackets following the 4 physical
+/// corners of a tracked KTP quadrilateral.
+void drawTrackedKtpQuadBrackets(
+  Canvas canvas,
+  CardCorners corners, {
+  bool isLocked = false,
+  double cornerRadius = 20.0,
+}) {
+  final Offset center = corners.center;
+  Offset expandCorner(Offset pt) => center + (pt - center) * 1.018;
+  final CardCorners framed = CardCorners(
+    topLeft: expandCorner(corners.topLeft),
+    topRight: expandCorner(corners.topRight),
+    bottomRight: expandCorner(corners.bottomRight),
+    bottomLeft: expandCorner(corners.bottomLeft),
+  );
+
+  final double scale = (cornerRadius / 20.0).clamp(0.75, 1.35);
+  final double strokeW = (isLocked ? 4.4 : 4.0) * scale;
+  const Color trackingAmber = Color(0xFFFD990F);
+  const Color lockedGold = Color(0xFFFBBF24);
+  final Color activeColor = isLocked ? lockedGold : trackingAmber;
+
+  if (isLocked) {
+    final Paint outlinePaint = Paint()
+      ..color = lockedGold.withAlpha(122)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5 * scale
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(framed.toPath(), outlinePaint);
+  }
+
+  final Paint glowPaint = Paint()
+    ..color = trackingAmber.withAlpha(isLocked ? 143 : 92)
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = strokeW + (isLocked ? 5.5 : 4.0)
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+
+  final Paint cornerPaint = Paint()
+    ..color = activeColor
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = strokeW
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+
+  void drawQuadCorner(Offset corner, Offset adjA, Offset adjB) {
+    final Offset dA = adjA - corner;
+    final Offset dB = adjB - corner;
+    final double lenA = dA.distance;
+    final double lenB = dB.distance;
+    if (lenA < 8.0 || lenB < 8.0) return;
+
+    final Offset uA = dA / lenA;
+    final Offset uB = dB / lenB;
+    final double armA = min(24.0 * scale, lenA * 0.28);
+    final double armB = min(24.0 * scale, lenB * 0.28);
+    final double r = min(11.0 * scale, min(armA, armB) * 0.45);
+
+    final Path path = Path()
+      ..moveTo(corner.dx + uA.dx * armA, corner.dy + uA.dy * armA)
+      ..lineTo(corner.dx + uA.dx * r, corner.dy + uA.dy * r)
+      ..quadraticBezierTo(
+        corner.dx,
+        corner.dy,
+        corner.dx + uB.dx * r,
+        corner.dy + uB.dy * r,
+      )
+      ..lineTo(corner.dx + uB.dx * armB, corner.dy + uB.dy * armB);
+
+    canvas.drawPath(path, glowPaint);
+    canvas.drawPath(path, cornerPaint);
+  }
+
+  drawQuadCorner(framed.topLeft, framed.bottomLeft, framed.topRight);
+  drawQuadCorner(framed.topRight, framed.topLeft, framed.bottomRight);
+  drawQuadCorner(framed.bottomRight, framed.topRight, framed.bottomLeft);
+  drawQuadCorner(framed.bottomLeft, framed.bottomRight, framed.topLeft);
+}
+
+/// Compact pill badge displayed inside the viewfinder when a KTP quad stabilizes.
+class KtpTrackingStatusBadge extends StatelessWidget {
+  final KtpTrackingStatus status;
+
+  const KtpTrackingStatusBadge({
+    super.key,
+    required this.status,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (status != KtpTrackingStatus.locked) {
+      return const SizedBox.shrink();
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F1722).withAlpha(199),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: const Color(0xFFFBBF24).withAlpha(191),
+          width: 1.0,
+        ),
+      ),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.check_circle_rounded,
+            color: Color(0xFFFBBF24),
+            size: 13,
+          ),
+          SizedBox(width: 5),
+          Text(
+            'Posisi KTP Stabil',
+            style: TextStyle(
+              fontFamily: 'Plus Jakarta Sans',
+              color: Colors.white,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.1,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

@@ -24,9 +24,9 @@
   - Configurable rules: mandatory 16-digit Nomor KK, header, Kepala Keluarga, address, keywords, and expected NIK/name/Nomor KK cross-checks.
   - Returns `KartuKeluargaValidationResult` with confidence, failed requirements, and an extracted `KartuKeluargaModel` (including family members).
 - 📷 **Smart KTP Camera Screen**:
-  - Flexible animated ID-1 overlay frame, tap-to-focus, flash/switch camera, and manual or gallery capture.
+  - Real-time Dynamic KTP Tracking Frame that follows all four physical e-KTP corners across tilt, rotation, and distance with `Posisi KTP Stabil` lock-on feedback, tap-to-focus, flash/switch camera, and manual or gallery capture.
   - Customizable UI: toggle gallery picker (`enableGallery`), custom accent/loading colors (`loadingColor`), and guidance text.
-  - Automatic text-guided card crop, deskew, and zoomed multi-pass OCR.
+  - Automatic visual ID-1 card crop, perspective deskew, and zoomed multi-pass OCR.
 - 👤 **Smart Face Camera (Profile Verification)**:
   - Clean head & ears silhouette guidance frame.
   - Live face detection with pose angle validation (Euler X/Y/Z) to ensure frontal alignment.
@@ -54,7 +54,7 @@ Add `smart_id_extractor` to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  smart_id_extractor: ^1.3.2
+  smart_id_extractor: ^1.4.0
 ```
 
 or run:

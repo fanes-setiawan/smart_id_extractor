@@ -17,6 +17,27 @@ import 'utils.dart';
 class KtpVisualDetector {
   KtpVisualDetector._();
 
+  /// Lightweight OCR-free KTP card quadrilateral detector for live camera frames.
+  ///
+  /// Reuses the same multi-cue mask and 4-edge ray-refinement pipeline as
+  /// [detectAndCrop] at compact tracking resolution (`<= 320px`) with an
+  /// additional interior texture/color gate to avoid locking onto blank walls,
+  /// keyboards, or non-KTP objects when OCR is not running on every frame.
+  static ({CardCorners corners, double confidence, int approxAngleDeg})?
+      detectLiveCardQuad(img.Image uprightRoi) {
+    if (uprightRoi.width < 120 || uprightRoi.height < 75) {
+      return null;
+    }
+    return _detectCardQuadVisual(
+      uprightRoi,
+      refineMaxDim: 320,
+      minCardWidth: max(72.0, uprightRoi.width * 0.24),
+      minCardHeight: max(45.0, uprightRoi.height * 0.22),
+      maxAreaFrac: 0.94,
+      requireKtpAppearance: true,
+    );
+  }
+
   /// Detects and rectifies an ID-1 KTP card inside [imageFile] using purely
   /// visual/geometric image processing (zero OCR dependency).
   ///
@@ -406,13 +427,19 @@ class KtpVisualDetector {
   }
 
   static ({CardCorners corners, double confidence, int approxAngleDeg})?
-      _detectCardQuadVisual(img.Image upright) {
+      _detectCardQuadVisual(
+    img.Image upright, {
+    int refineMaxDim = 960,
+    double minCardWidth = 240.0,
+    double minCardHeight = 150.0,
+    double maxAreaFrac = 0.90,
+    bool requireKtpAppearance = false,
+  }) {
     final int fullW = upright.width;
     final int fullH = upright.height;
 
-    // Downsample high-res camera photos once to <=960px, then derive 320px mask
-    // image from refImg instead of scanning 8-12MP twice.
-    const int refineMaxDim = 960;
+    // Downsample high-res camera photos once to <= refineMaxDim, then derive 320px
+    // mask image from refImg instead of scanning 8-12MP twice.
     final double refScale = max(fullW, fullH) > refineMaxDim
         ? refineMaxDim / max(fullW, fullH).toDouble()
         : 1.0;
@@ -502,7 +529,12 @@ class KtpVisualDetector {
 
     for (final rawMask in [maskPrimary, maskPlastic]) {
       final cleaned = _morphOpen(rawMask, workW, workH);
-      final comp = _largestPlausibleComponent(cleaned, workW, workH);
+      final comp = _largestPlausibleComponent(
+        cleaned,
+        workW,
+        workH,
+        maxAreaFrac: maxAreaFrac,
+      );
       if (comp != null) {
         seedHypotheses.add(comp);
       }
@@ -538,6 +570,7 @@ class KtpVisualDetector {
         cardW: clampedW,
         cardH: clampedH,
         angleRad: angleRad,
+        requireKtpAppearance: requireKtpAppearance,
       );
       if (refinedRef == null) continue;
 
@@ -555,7 +588,7 @@ class KtpVisualDetector {
           ((fullCorners.bottomLeft - fullCorners.topLeft).distance +
                   (fullCorners.bottomRight - fullCorners.topRight).distance) /
               2.0;
-      if (fW < 240 || fH < 150) continue;
+      if (fW < minCardWidth || fH < minCardHeight) continue;
 
       int deg = (angleRad * 180.0 / pi).round() % 360;
       if (deg < 0) deg += 360;
@@ -608,7 +641,12 @@ class KtpVisualDetector {
   }
 
   static ({double cx, double cy, double wUv, double hUv, double angleRad})?
-      _largestPlausibleComponent(List<int> mask, int w, int h) {
+      _largestPlausibleComponent(
+    List<int> mask,
+    int w,
+    int h, {
+    double maxAreaFrac = 0.90,
+  }) {
     final visited = List<int>.filled(w * h, 0);
     final int totalArea = w * h;
     double bestScore = -1.0;
@@ -650,8 +688,8 @@ class KtpVisualDetector {
       }
 
       final double areaFrac = comp.length / totalArea;
-      // Card must cover a realistic slice of frame (at least 4% and <= 90%)
-      if (areaFrac < 0.04 || areaFrac > 0.90) continue;
+      // Card must cover a realistic slice of frame
+      if (areaFrac < 0.04 || areaFrac > maxAreaFrac) continue;
 
       final double boxW = (maxX - minX + 1).toDouble();
       final double boxH = (maxY - minY + 1).toDouble();
@@ -719,6 +757,7 @@ class KtpVisualDetector {
     required double cardW,
     required double cardH,
     required double angleRad,
+    bool requireKtpAppearance = false,
   }) {
     final int imgW = image.width;
     final int imgH = image.height;
@@ -989,6 +1028,18 @@ class KtpVisualDetector {
     final double quadArea = avgW * avgH;
     if (quadArea < (imgW * imgH) * 0.05) return null;
 
+    if (requireKtpAppearance &&
+        !_passesLiveKtpAppearanceCheck(
+          image: image,
+          tl: tl,
+          tr: tr,
+          br: br,
+          bl: bl,
+          cardBaseLuma: cardBaseLuma,
+        )) {
+      return null;
+    }
+
     // Reorder corners canonically so top-edge corresponds to the edge closer to top-of-image
     final double conf =
         (0.75 + 0.05 * strongEdges - (ratio - 1.5858).abs() * 0.25)
@@ -1003,6 +1054,69 @@ class KtpVisualDetector {
       ),
       confidence: conf,
     );
+  }
+
+  static bool _passesLiveKtpAppearanceCheck({
+    required img.Image image,
+    required Offset tl,
+    required Offset tr,
+    required Offset br,
+    required Offset bl,
+    required double cardBaseLuma,
+  }) {
+    final int imgW = image.width;
+    final int imgH = image.height;
+    int total = 0;
+    int inkCount = 0;
+    int coolCount = 0;
+    int photoCount = 0;
+    double sumLuma = 0.0;
+    double sumSqLuma = 0.0;
+
+    for (int vi = 0; vi < 6; vi++) {
+      final double v = 0.12 + (0.76 * vi) / 5.0;
+      final Offset leftPt = Offset.lerp(tl, bl, v)!;
+      final Offset rightPt = Offset.lerp(tr, br, v)!;
+      for (int ui = 0; ui < 10; ui++) {
+        final double u = 0.08 + (0.84 * ui) / 9.0;
+        final Offset pt = Offset.lerp(leftPt, rightPt, u)!;
+        final int px = pt.dx.round();
+        final int py = pt.dy.round();
+        if (px < 0 || px >= imgW || py < 0 || py >= imgH) continue;
+
+        final p = image.getPixel(px, py);
+        final int r = p.r.toInt();
+        final int g = p.g.toInt();
+        final int b = p.b.toInt();
+        final double luma = 0.299 * r + 0.587 * g + 0.114 * b;
+
+        total++;
+        sumLuma += luma;
+        sumSqLuma += luma * luma;
+
+        if (luma < cardBaseLuma - 20.0) {
+          inkCount++;
+        }
+        if (b - r >= 4 && luma >= 52.0) {
+          coolCount++;
+        }
+        if ((r >= 115 && r - g >= 22 && r - b >= 22) ||
+            (b >= 110 && b - r >= 20 && b - g >= 10)) {
+          photoCount++;
+        }
+      }
+    }
+
+    if (total < 24) return false;
+    final double mean = sumLuma / total;
+    final double variance = max(0.0, (sumSqLuma / total) - (mean * mean));
+    if (variance < 65.0) return false;
+
+    final double inkFrac = inkCount / total;
+    if (inkFrac < 0.02 || inkFrac > 0.68) return false;
+
+    final double coolFrac = coolCount / total;
+    return coolFrac >= 0.14 || photoCount >= 2;
   }
 
   static CardCorners _applySafePadding(

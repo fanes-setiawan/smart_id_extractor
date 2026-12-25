@@ -12,6 +12,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:smart_id_extractor/ktp_extractor.dart';
 import 'package:smart_id_extractor/utils/document_cropper.dart';
 import 'package:smart_id_extractor/utils/camera_lifecycle_coordinator.dart';
+import 'package:smart_id_extractor/utils/ktp_live_tracker.dart';
 import 'package:smart_id_extractor/utils/ktp_quality_diagnostics.dart';
 import 'package:smart_id_extractor/utils/utils.dart';
 import 'package:smart_id_extractor/utils/kk_extractor_helper.dart';
@@ -165,6 +166,12 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
 
   late AnimationController _laserAnimationController;
   late Animation<double> _laserAnimation;
+  final KtpLiveTracker _liveTracker = KtpLiveTracker();
+  Size _latestViewfinderSize = const Size(350, 221);
+  Size _latestPreviewBoxSize = const Size(720, 1280);
+
+  bool get _isLiveKtpTrackingEnabled =>
+      widget.documentType == SmartDocumentType.ktp;
 
   @override
   void initState() {
@@ -306,7 +313,11 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
           ResolutionPreset.medium,
         ],
         enableAudio: false,
-        imageFormatGroup: ImageFormatGroup.jpeg,
+        imageFormatGroup: _isLiveKtpTrackingEnabled
+            ? (Platform.isAndroid
+                ? ImageFormatGroup.nv21
+                : ImageFormatGroup.bgra8888)
+            : ImageFormatGroup.jpeg,
         isAborted: () => !mounted || _isDisposed,
       );
 
@@ -324,6 +335,7 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
           _cameraInitFailed = false;
           _cameraInitRetryCount = 0;
         });
+        _startKtpImageStreamIfNeeded();
       } else {
         await CameraLifecycleCoordinator.release(controller);
       }
@@ -331,6 +343,52 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
       if (mounted && !_isDisposed) {
         _handleCameraInitFailure();
       }
+    }
+  }
+
+  void _startKtpImageStreamIfNeeded() {
+    if (!_isLiveKtpTrackingEnabled || _isDisposed) return;
+    final controller = _controller;
+    if (controller == null ||
+        !controller.value.isInitialized ||
+        controller.value.isStreamingImages ||
+        _capturedImageFile != null ||
+        _isProcessing ||
+        _cameraIndex < 0 ||
+        _cameraIndex >= _cameras.length) {
+      return;
+    }
+
+    final CameraDescription activeCamera = _cameras[_cameraIndex];
+    try {
+      controller.startImageStream((CameraImage image) {
+        if (_isDisposed ||
+            !mounted ||
+            _isProcessing ||
+            _capturedImageFile != null ||
+            _controller != controller) {
+          return;
+        }
+        _liveTracker.processFrame(
+          image: image,
+          camera: activeCamera,
+          deviceOrientation: controller.value.deviceOrientation,
+          viewfinderSize: _latestViewfinderSize,
+          previewBoxSize: _latestPreviewBoxSize,
+        );
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _stopKtpImageStream() async {
+    _liveTracker.reset();
+    final controller = _controller;
+    if (controller != null &&
+        controller.value.isInitialized &&
+        controller.value.isStreamingImages) {
+      try {
+        await controller.stopImageStream();
+      } catch (_) {}
     }
   }
 
@@ -359,6 +417,7 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
     if (_isDisposed) return;
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused) {
+      _liveTracker.reset();
       final ctrl = _controller;
       _controller = null;
       if (mounted) {
@@ -381,6 +440,7 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
     _isDisposed = true;
     WidgetsBinding.instance.removeObserver(this);
     _laserAnimationController.dispose();
+    _liveTracker.dispose();
     final ctrl = _controller;
     _controller = null;
     CameraLifecycleCoordinator.release(ctrl);
@@ -415,6 +475,21 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
         _isProcessing = true;
         _latestResult = null;
       });
+
+      if (_isLiveKtpTrackingEnabled) {
+        await _stopKtpImageStream();
+        if (_controller == null ||
+            !_controller!.value.isInitialized ||
+            _isDisposed ||
+            scanId != _scanEpoch) {
+          if (mounted && scanId == _scanEpoch) {
+            setState(() {
+              _isProcessing = false;
+            });
+          }
+          return;
+        }
+      }
 
       // Re-trigger focus before shutter for sharper close-up OCR
       try {
@@ -451,6 +526,7 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
         setState(() {
           _isProcessing = false;
         });
+        _startKtpImageStreamIfNeeded();
       }
     }
   }
@@ -458,6 +534,9 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
   Future<void> _pickFromGallery() async {
     if (_isProcessing) return;
     ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+    if (_isLiveKtpTrackingEnabled) {
+      await _stopKtpImageStream();
+    }
     int? scanId;
     try {
       final picker = ImagePicker();
@@ -465,7 +544,10 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
         source: ImageSource.gallery,
         imageQuality: 95,
       );
-      if (picked == null) return;
+      if (picked == null) {
+        _startKtpImageStreamIfNeeded();
+        return;
+      }
 
       scanId = ++_scanEpoch;
       final File imageFile = File(picked.path);
@@ -1070,6 +1152,7 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
       _capturedImageFile = null;
       _latestResult = null;
     });
+    _startKtpImageStreamIfNeeded();
   }
 
   // ---------------------------------------------------------------------------
@@ -1240,14 +1323,27 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
   }
 
   Widget _buildViewfinder() {
+    final bool isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
     // Determine card dimensions based on document aspect ratio
-    final double cardWidth = 350.w;
+    final double cardWidth = isLandscape
+        ? (widget.documentType == SmartDocumentType.suratSehat ? 260.0 : 320.0)
+        : 350.w;
     final double cardHeight = widget.documentType ==
             SmartDocumentType.suratSehat
         ? (cardWidth / 1.15)
             .clamp(260.0, 300.0)
             .h // Portrait A4 box dibuat proporsional agar seluruh halaman pas tanpa scroll
         : (cardWidth / widget.documentType.aspectRatio);
+
+    final Size? rawPreviewSize = _controller?.value.previewSize;
+    final Size previewBoxSize = rawPreviewSize == null
+        ? Size(cardWidth, cardHeight)
+        : (isLandscape
+            ? rawPreviewSize
+            : Size(rawPreviewSize.height, rawPreviewSize.width));
+    _latestViewfinderSize = Size(cardWidth, cardHeight);
+    _latestPreviewBoxSize = previewBoxSize;
 
     final bool isCameraActive =
         _controller != null && _controller!.value.isInitialized && !_isDisposed;
@@ -1306,10 +1402,8 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
                         child: FittedBox(
                           fit: BoxFit.cover,
                           child: SizedBox(
-                            width: _controller!.value.previewSize?.height ??
-                                cardWidth,
-                            height: _controller!.value.previewSize?.width ??
-                                cardHeight,
+                            width: previewBoxSize.width,
+                            height: previewBoxSize.height,
                             child: CameraPreview(_controller!),
                           ),
                         ),
@@ -1460,19 +1554,56 @@ class _SmartDocumentCameraScreenState extends State<SmartDocumentCameraScreen>
                         !_cameraInitFailed)
                       IgnorePointer(
                         child: AnimatedBuilder(
-                          animation: _laserAnimation,
+                          animation: _isLiveKtpTrackingEnabled
+                              ? Listenable.merge([
+                                  _laserAnimation,
+                                  _liveTracker.listenable,
+                                ])
+                              : _laserAnimation,
                           builder: (context, child) {
+                            final snap = _liveTracker.snapshot;
+                            final bool trackActive =
+                                _isLiveKtpTrackingEnabled && isCameraActive;
+                            final CardCorners? trackedCorners = trackActive
+                                ? _liveTracker.interpolatedCorners()
+                                : null;
+                            final KtpTrackingStatus activeStatus = trackActive
+                                ? snap.status
+                                : KtpTrackingStatus.searching;
                             return CustomPaint(
                               size: Size(cardWidth, cardHeight),
                               painter: SmartDocumentWatermarkPainter(
                                 documentType: widget.documentType,
                                 laserProgress: _laserAnimation.value,
                                 showWatermark: !isCameraActive,
-                                showLaser: isCameraActive,
+                                showLaser: isCameraActive &&
+                                    activeStatus != KtpTrackingStatus.locked,
                                 cornerRadius: 20.r,
+                                trackedCorners: trackedCorners,
+                                trackingStatus: activeStatus,
                               ),
                             );
                           },
+                        ),
+                      ),
+
+                    // 2b. Stabilized KTP tracking indicator pill
+                    if (_isLiveKtpTrackingEnabled &&
+                        _capturedImageFile == null &&
+                        !_cameraPermissionDenied &&
+                        !_cameraInitFailed)
+                      Positioned(
+                        top: 10.h,
+                        left: 10.w,
+                        child: IgnorePointer(
+                          child: ValueListenableBuilder<KtpTrackingSnapshot>(
+                            valueListenable: _liveTracker.listenable,
+                            builder: (context, snap, _) {
+                              return KtpTrackingStatusBadge(
+                                status: snap.status,
+                              );
+                            },
+                          ),
                         ),
                       ),
 

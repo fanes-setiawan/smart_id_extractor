@@ -4,7 +4,7 @@
 #
 Pod::Spec.new do |s|
   s.name             = 'smart_id_extractor'
-  s.version          = '1.3.2'
+  s.version          = '1.4.0'
   s.summary          = 'On-device OCR and validation plugin for Indonesian KTP, SIM, Kartu Keluarga, Surat Sehat, and Passports.'
   s.description      = <<-DESC
 On-device OCR, OCR-free visual card detection, orientation correction, and field validation for Indonesian ID documents and Passport MRZ.

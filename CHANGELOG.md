@@ -1,3 +1,12 @@
+## 1.4.0
+
+### Dynamic KTP Tracking Release
+- Added real-time 4-corner visual KTP tracking overlay (`KtpCameraScreen` & `SmartDocumentCameraScreen` for `SmartDocumentType.ktp`) powered by `KtpVisualDetector.detectLiveCardQuad` without running full OCR on every frame.
+- Added perspective-aware yellow/amber corner brackets (`drawTrackedKtpQuadBrackets`) that follow card position, tilt, rotation, and distance with `KtpPreviewViewportTransform` across portrait and landscape orientations (`NV21`, `YUV420_888`, `BGRA8888`, `BoxFit.cover`).
+- Added temporal corner canonicalization & adaptive EMA smoothing (`KtpTrackingSmoother`) with 60 FPS UI interpolation, persistent background worker isolate execution (`KtpLiveTracker`), `135 ms` throttling, and fast tracking-loss recovery back to static placement guides (hiding the static pasfoto silhouette during active tracking so only one adaptive guide renders).
+- Added stabilization detection (`searching` → `tracking` → `locked`) with stronger glow highlight and the compact `Posisi KTP Stabil` indicator (`KtpTrackingStatusBadge`).
+- Hardened camera image-stream stop/resume/pause/dispose lifecycle around shutter capture, gallery picking, and app backgrounding with zero changes to OCR parsing, `KtpModel`, or validation thresholds.
+
 ## 1.3.2
 
 ### Pub.dev Package Showcase, Metadata & Code Quality

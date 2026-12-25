@@ -1009,7 +1009,7 @@ class _MainScreenState extends State<MainScreen>
               borderRadius: BorderRadius.circular(16),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF0B3866).withValues(alpha: 0.25),
+                  color: const Color(0xFF0B3866).withAlpha(64),
                   blurRadius: 12,
                   offset: const Offset(0, 4),
                 ),
@@ -1020,7 +1020,7 @@ class _MainScreenState extends State<MainScreen>
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFD990F).withValues(alpha: 0.15),
+                    color: const Color(0xFFFD990F).withAlpha(38),
                     shape: BoxShape.circle,
                     border: Border.all(
                       color: const Color(0xFFFD990F),
@@ -1079,8 +1079,7 @@ class _MainScreenState extends State<MainScreen>
                         ),
                         boxShadow: [
                           BoxShadow(
-                            color:
-                                const Color(0xFF10B981).withValues(alpha: 0.2),
+                            color: const Color(0xFF10B981).withAlpha(51),
                             blurRadius: 15,
                             spreadRadius: 2,
                           ),
@@ -1434,8 +1433,7 @@ class _MainScreenState extends State<MainScreen>
                               color: const Color(0xFF10B981), width: 1.5),
                           boxShadow: [
                             BoxShadow(
-                              color: const Color(0xFF10B981)
-                                  .withValues(alpha: 0.12),
+                              color: const Color(0xFF10B981).withAlpha(31),
                               blurRadius: 8,
                               offset: const Offset(0, 3),
                             ),
@@ -1459,8 +1457,7 @@ class _MainScreenState extends State<MainScreen>
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 8, vertical: 4),
                               decoration: BoxDecoration(
-                                color: const Color(0xFF10B981)
-                                    .withValues(alpha: 0.12),
+                                color: const Color(0xFF10B981).withAlpha(31),
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: const Text(

@@ -634,7 +634,7 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
           borderRadius: BorderRadius.circular(20.r),
           boxShadow: [
             BoxShadow(
-              color: const Color(0xFF002245).withValues(alpha: 0.08),
+              color: const Color(0xFF002245).withAlpha(20),
               blurRadius: 16.r,
               offset: Offset(0, 4.h),
             ),
@@ -682,7 +682,7 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
                                     _frameStatus ==
                                         SmartFaceFrameStatus.tooClose)
                                 ? const Color(0xFFFD990F)
-                                : Colors.white.withValues(alpha: 0.88),
+                                : Colors.white.withAlpha(224),
                         BlendMode.srcIn,
                       ),
                       child: Transform.translate(
@@ -716,8 +716,8 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
                       ),
                       decoration: BoxDecoration(
                         color: _isFaceAligned
-                            ? const Color(0xFF10B981).withValues(alpha: 0.85)
-                            : Colors.black.withValues(alpha: 0.65),
+                            ? const Color(0xFF10B981).withAlpha(217)
+                            : Colors.black.withAlpha(166),
                         borderRadius: BorderRadius.circular(20.r),
                       ),
                       child: Row(
@@ -751,7 +751,7 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
                 ),
               if (_isProcessingCapture)
                 Container(
-                  color: Colors.black.withValues(alpha: 0.40),
+                  color: Colors.black.withAlpha(102),
                   child: Center(
                     child: Container(
                       width: 68.r,
@@ -867,8 +867,8 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: isEnabled
-                ? const Color(0xFFFD990F).withValues(alpha: 0.18)
-                : const Color(0xFFE2E8F0).withValues(alpha: 0.50),
+                ? const Color(0xFFFD990F).withAlpha(46)
+                : const Color(0xFFE2E8F0).withAlpha(128),
           ),
           padding: EdgeInsets.all(6.w),
           child: AnimatedContainer(
@@ -880,7 +880,7 @@ class _SmartFaceCameraScreenState extends State<SmartFaceCameraScreen>
               boxShadow: isEnabled
                   ? [
                       BoxShadow(
-                        color: const Color(0xFFFD990F).withValues(alpha: 0.40),
+                        color: const Color(0xFFFD990F).withAlpha(102),
                         blurRadius: 14.r,
                         offset: Offset(0, 4.h),
                       ),
